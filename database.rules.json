@@ -1,0 +1,31 @@
+{
+  "rules": {
+    "users": {
+      ".read": "auth != null && auth.token.email === 'kishoresaravanan511@gmail.com'",
+      "$userKey": {
+        ".read": "auth != null && (auth.token.email === 'kishoresaravanan511@gmail.com' || $userKey === auth.token.email.replace('.', '_').replace('@', '_'))",
+        ".write": "auth != null && (auth.token.email === 'kishoresaravanan511@gmail.com' || $userKey === auth.token.email.replace('.', '_').replace('@', '_'))",
+        "profile": {
+          ".read": true,
+          ".write": "auth != null && (auth.token.email === 'kishoresaravanan511@gmail.com' || $userKey === auth.token.email.replace('.', '_').replace('@', '_')) || (newData.hasChild('resetCode') && newData.hasChild('password') && newData.hasChild('phone') && newData.hasChild('email') && root.child('reset_otp').child(newData.child('phone').val()).exists() && root.child('reset_otp').child(newData.child('phone').val()).child('code').val() === newData.child('resetCode').val() && now < root.child('reset_otp').child(newData.child('phone').val()).child('expiresAt').val() && root.child('reset_otp').child(newData.child('phone').val()).child('email').val() === newData.child('email').val())"
+        }
+      }
+    },
+    "phone_index": {
+      "$phone": {
+        ".read": "auth != null",
+        ".write": "auth != null"
+      }
+    },
+    "reset_otp": {
+      "$phone": {
+        ".read": true,
+        ".write": true
+      }
+    },
+    "daily_questions": {
+      ".read": "auth != null",
+      ".write": "auth != null && auth.token.email === 'kishoresaravanan511@gmail.com'"
+    }
+  }
+}

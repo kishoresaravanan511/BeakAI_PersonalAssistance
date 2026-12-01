@@ -2,14 +2,10 @@ package com.example.taskschedulerapp.ui
 
 import android.app.Activity
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.*
-import androidx.compose.animation.core.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -19,31 +15,35 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
-import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
+import com.example.taskschedulerapp.R
 import com.example.taskschedulerapp.data.*
+import com.example.taskschedulerapp.ui.theme.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
-import java.util.*
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+
+private enum class HomePane { PLANNER, DSA, SYSTEM_DESIGN, CHAT }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -55,28 +55,28 @@ fun TaskScreen(
     onLogout: () -> Unit
 ) {
     val tasks by viewModel.tasks.collectAsState()
-    val questions by viewModel.questions.collectAsState()
     val chatMessages by viewModel.chatMessages.collectAsState()
+    val isAILoading by viewModel.isAILoading.collectAsState()
     val dsaPatterns by viewModel.dsaPatterns.collectAsState()
+    val questions by viewModel.questions.collectAsState()
 
-    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
-    val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    
+    val scope = rememberCoroutineScope()
+    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+
+    var pane by remember { mutableStateOf(HomePane.PLANNER) }
+    var selectedCategory by remember { mutableStateOf(TaskCategory.TASK) }
+    var selectedFrequency by remember { mutableStateOf(TaskFrequency.ONCE) }
     var showDialog by remember { mutableStateOf(false) }
-    var selectedCategory by remember { mutableStateOf<TaskCategory?>(TaskCategory.TASK) }
-    var scheduleCategory by remember { mutableStateOf(TaskCategory.TASK) }
-    var showQuestionsHistory by remember { mutableStateOf(false) }
-    var showChatbot by remember { mutableStateOf(false) }
-    var selectedTabIndex by remember { mutableIntStateOf(0) }
-    
     var currentTime by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var showLogoutConfirm by remember { mutableStateOf(false) }
     var showExitConfirm by remember { mutableStateOf(false) }
-    
-    var selectedDate by remember { mutableStateOf(Calendar.getInstance()) }
+    var taskToDelete by remember { mutableStateOf<Task?>(null) }
+    var taskToComplete by remember { mutableStateOf<Task?>(null) }
+    var showDailyEditor by remember { mutableStateOf(false) }
 
-    val dateFormatter = remember { SimpleDateFormat("EEEE, dd MMM yyyy", Locale.getDefault()) }
+    val bg = if (isDarkTheme) PureBlack else Color.White
+    val dateFormatter = remember { SimpleDateFormat("EEE, dd MMM yyyy", Locale.getDefault()) }
 
     LaunchedEffect(Unit) {
         while (true) {
@@ -85,251 +85,258 @@ fun TaskScreen(
         }
     }
 
-    BackHandler(enabled = true) {
+    var backArmed by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(1200)
+        backArmed = true
+    }
+    BackHandler(enabled = backArmed) {
         when {
             drawerState.isOpen -> scope.launch { drawerState.close() }
-            showChatbot -> showChatbot = false
-            showQuestionsHistory -> showQuestionsHistory = false
-            selectedCategory != TaskCategory.TASK -> {
-                selectedCategory = TaskCategory.TASK
-                selectedTabIndex = 0
-            }
-            selectedTabIndex != 0 -> selectedTabIndex = 0
+            pane != HomePane.PLANNER -> pane = HomePane.PLANNER
             else -> showExitConfirm = true
         }
     }
 
-    val freqTabs = remember { listOf("Daily", "Weekly", "Monthly", "Once") }
-    
-    val updatedTasks = remember(tasks, currentTime, selectedDate) {
-        tasks.filter { task ->
-            val calendar = Calendar.getInstance().apply { timeInMillis = selectedDate.timeInMillis }
-            val day = calendar.get(Calendar.DAY_OF_MONTH)
-            val month = calendar.get(Calendar.MONTH)
-            val year = calendar.get(Calendar.YEAR)
-            val dayOfWeek = calendar.get(Calendar.DAY_OF_WEEK)
-
-            when (task.frequency) {
-                TaskFrequency.DAILY -> true
-                TaskFrequency.WEEKLY -> task.dayOfWeek == dayOfWeek
-                TaskFrequency.MONTHLY -> task.dayOfMonth == day
-                TaskFrequency.ONCE -> task.dayOfMonth == day && task.month == month && task.year == year
+    val processedTasks = remember(tasks, currentTime, selectedCategory, selectedFrequency) {
+        tasks.filter { it.category == selectedCategory && it.frequency == selectedFrequency }
+            .groupBy { task ->
+                task.firebaseId?.takeIf { it.isNotBlank() } ?: task.logicalKey()
             }
-        }.map { task ->
-            val taskTime = Calendar.getInstance().apply {
-                timeInMillis = selectedDate.timeInMillis
-                set(Calendar.HOUR_OF_DAY, task.hour)
-                set(Calendar.MINUTE, task.minute)
-                set(Calendar.SECOND, 0)
-                set(Calendar.MILLISECOND, 0)
-            }.timeInMillis
-            
-            val status = if (task.isCompleted) TaskStatus.ACHIEVED 
-                         else if (taskTime < currentTime) TaskStatus.EXPIRED 
-                         else TaskStatus.ACTIVE
-            
-            task.copy(status = status, scheduledTimestamp = taskTime)
-        }
+            .map { (_, group) -> group.maxBy { it.lastUpdated * 10L + it.id } }
+            .map { task ->
+                val status = TaskTimes.resolveStatus(task, currentTime)
+                task.copy(status = status, scheduledTimestamp = TaskTimes.startMillis(task))
+            }
+            .sortedWith(
+                compareBy<Task> {
+                    when (it.status) {
+                        TaskStatus.ACHIEVED -> 0
+                        TaskStatus.ACTIVE -> 1
+                        TaskStatus.EXPIRED -> 2
+                    }
+                }.thenBy { it.scheduledTimestamp }
+            )
     }
 
-    val filteredSortedTasks = remember(updatedTasks, selectedTabIndex, scheduleCategory) {
-        val freq = TaskFrequency.entries[selectedTabIndex]
-        updatedTasks.filter { it.frequency == freq && it.category == scheduleCategory }.sortedWith(
-            compareBy<Task> { 
-                when(it.status) {
-                    TaskStatus.ACHIEVED -> 0
-                    TaskStatus.ACTIVE -> 1
-                    TaskStatus.EXPIRED -> 2
-                }
-            }.thenBy { it.scheduledTimestamp }
-        )
+    val urgentTask = processedTasks.firstOrNull { task ->
+        if (task.status != TaskStatus.ACTIVE) false
+        else {
+            val start = TaskTimes.startMillis(task)
+            val end = TaskTimes.endMillis(task)
+            val toStart = start - currentTime
+            val toEnd = end - currentTime
+            (toStart in 1..TaskTimes.PRE_NOTIFY_MS) || (toEnd in 1..TaskTimes.PRE_NOTIFY_MS)
+        }
     }
 
     ModalNavigationDrawer(
         drawerState = drawerState,
         drawerContent = {
             ModalDrawerSheet(
-                drawerContainerColor = MaterialTheme.colorScheme.surface,
-                drawerContentColor = MaterialTheme.colorScheme.onSurface
+                drawerContainerColor = bg,
+                drawerShape = RoundedCornerShape(0.dp)
             ) {
-                Column(Modifier.fillMaxHeight().padding(16.dp)) {
-                    Text("BeakAI", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.ExtraBold, color = Color(0xFFFF9800))
-                    Text(userEmail ?: "user@beakai.app", style = MaterialTheme.typography.bodySmall, color = Color.Gray)
-                    
-                    Spacer(Modifier.height(32.dp))
-                    
-                    NavigationDrawerItem(
-                        label = { Text("Daily Schedule") },
-                        selected = selectedCategory == TaskCategory.TASK && !showQuestionsHistory && !showChatbot,
-                        onClick = { selectedCategory = TaskCategory.TASK; showQuestionsHistory = false; showChatbot = false; scope.launch { drawerState.close() } },
-                        icon = { Icon(Icons.Default.DateRange, null) },
-                        modifier = Modifier.padding(horizontal = 0.dp)
-                    )
-                    NavigationDrawerItem(
-                        label = { Text("AI Assistant") },
-                        selected = showChatbot,
-                        onClick = { showChatbot = true; showQuestionsHistory = false; selectedCategory = null; scope.launch { drawerState.close() } },
-                        icon = { Icon(Icons.Default.AutoAwesome, null) },
-                        modifier = Modifier.padding(horizontal = 0.dp)
-                    )
-                    NavigationDrawerItem(
-                        label = { Text("DSA Tracker") },
-                        selected = selectedCategory == TaskCategory.DSA,
-                        onClick = { selectedCategory = TaskCategory.DSA; showQuestionsHistory = false; showChatbot = false; scope.launch { drawerState.close() } },
-                        icon = { Icon(Icons.Default.Code, null) },
-                        modifier = Modifier.padding(horizontal = 0.dp)
-                    )
-                    NavigationDrawerItem(
-                        label = { Text("Learning History") },
-                        selected = showQuestionsHistory,
-                        onClick = { showQuestionsHistory = true; showChatbot = false; selectedCategory = null; scope.launch { drawerState.close() } },
-                        icon = { Icon(Icons.Default.History, null) },
-                        modifier = Modifier.padding(horizontal = 0.dp)
-                    )
-
-                    Spacer(Modifier.weight(1f))
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-                    
-                    NavigationDrawerItem(
-                        label = { Text("Logout") },
-                        selected = false,
-                        onClick = { showLogoutConfirm = true },
-                        icon = { Icon(Icons.AutoMirrored.Filled.ExitToApp, null) },
-                        modifier = Modifier.padding(horizontal = 0.dp)
-                    )
-                    NavigationDrawerItem(
-                        label = { Text("Exit") },
-                        selected = false,
-                        onClick = { showExitConfirm = true },
-                        icon = { Icon(Icons.Default.PowerSettingsNew, null) },
-                        modifier = Modifier.padding(horizontal = 0.dp)
-                    )
+                Column(Modifier.fillMaxSize().padding(16.dp)) {
+                    Text("Menu", color = PostmanOrange, fontWeight = FontWeight.Black, fontSize = 24.sp)
+                    Spacer(Modifier.height(20.dp))
+                    DrawerItem("DSA cheatsheet", Icons.Default.Code, pane == HomePane.DSA) {
+                        pane = HomePane.DSA
+                        scope.launch { drawerState.close() }
+                    }
+                    DrawerItem("System design concepts", Icons.Default.AccountTree, pane == HomePane.SYSTEM_DESIGN) {
+                        pane = HomePane.SYSTEM_DESIGN
+                        scope.launch { drawerState.close() }
+                    }
+                    DrawerItem("Daily interview question", Icons.Default.Quiz, false) {
+                        showDailyEditor = true
+                        scope.launch { drawerState.close() }
+                    }
+                    Spacer(Modifier.height(20.dp))
+                    Text("Current mail ID", color = Color.Gray, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text(userEmail ?: "Not signed in", color = PostmanOrange, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(12.dp))
+                    DrawerItem("Logout", Icons.AutoMirrored.Filled.ExitToApp, false) { showLogoutConfirm = true }
+                    DrawerItem("Exit", Icons.Default.PowerSettingsNew, false) { showExitConfirm = true }
                     Spacer(Modifier.height(16.dp))
-                    Text("Powered by Kishore Saravanan", style = MaterialTheme.typography.labelSmall, color = Color.Gray, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+                    val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
+                    Text(
+                        "For any queries, contact administrator",
+                        fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif,
+                        color = Color.Gray,
+                        fontSize = 12.sp
+                    )
+                    Text(
+                        "ceo@kowz.in",
+                        fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif,
+                        color = PostmanOrange,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.clickable { uriHandler.openUri("mailto:ceo@kowz.in") }
+                    )
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        "Powered By Kowz technologies",
+                        color = Color.Gray,
+                        fontSize = 11.sp,
+                        modifier = Modifier.fillMaxWidth(),
+                        textAlign = TextAlign.Center
+                    )
                 }
             }
         }
     ) {
         Scaffold(
+            containerColor = bg,
             topBar = {
                 CenterAlignedTopAppBar(
                     title = {
                         Text(
-                            text = (selectedCategory?.name ?: if(showQuestionsHistory) "DAILY INTERVIEW Qs" else if(showChatbot) "AI ASSISTANT" else "TASKS").uppercase(), 
-                            style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                            when (pane) {
+                                HomePane.CHAT -> "BeakAI Chat"
+                                HomePane.DSA -> "DSA cheatsheet"
+                                HomePane.SYSTEM_DESIGN -> "System design"
+                                HomePane.PLANNER -> selectedCategory.name
+                            },
+                            fontWeight = FontWeight.Black,
+                            color = PostmanOrange
+                        )
                     },
-                    navigationIcon = { IconButton(onClick = { scope.launch { drawerState.open() } }) { Icon(Icons.Default.Menu, null) } },
-                    actions = {
-                        IconButton(onClick = {
-                            showChatbot = true
-                            showQuestionsHistory = false
-                            selectedCategory = null
-                        }) {
-                            Icon(Icons.AutoMirrored.Filled.Chat, "AI Assistant")
+                    navigationIcon = {
+                        IconButton(onClick = { scope.launch { drawerState.open() } }) {
+                            Icon(Icons.Default.Menu, "Menu", tint = PostmanOrange)
                         }
-                        IconButton(onClick = { onThemeToggle() }) { Icon(if (isDarkTheme) Icons.Default.LightMode else Icons.Default.DarkMode, null) }
                     },
-                    colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        titleContentColor = MaterialTheme.colorScheme.onSurface
-                    )
+                    actions = {
+                        IconButton(onClick = onThemeToggle) {
+                            Icon(
+                                if (isDarkTheme) Icons.Default.LightMode else Icons.Default.DarkMode,
+                                "Theme",
+                                tint = PostmanOrange
+                            )
+                        }
+                    },
+                    colors = TopAppBarDefaults.centerAlignedTopAppBarColors(containerColor = bg)
                 )
             },
-            floatingActionButton = {
-                val onSchedule = !showChatbot && !showQuestionsHistory &&
-                    selectedCategory != TaskCategory.DSA && selectedCategory != TaskCategory.SYSTEM_DESIGN
-                if (onSchedule) {
-                    FloatingActionButton(
-                        onClick = { showDialog = true },
-                        containerColor = Color(0xFFFF9800),
-                        contentColor = Color.White,
-                        shape = CircleShape,
-                        modifier = Modifier.navigationBarsPadding().size(64.dp)
-                    ) {
-                        Icon(Icons.Default.Add, "Add Task", modifier = Modifier.size(32.dp))
+            bottomBar = {
+                if (pane != HomePane.CHAT) {
+                    NavigationBar(containerColor = bg, contentColor = PostmanOrange) {
+                        listOf(
+                            TaskCategory.TASK to "Tasks" to Icons.Default.TaskAlt,
+                            TaskCategory.STUDY to "Study" to Icons.Default.MenuBook,
+                            TaskCategory.MEETING to "Meeting" to Icons.Default.Groups
+                        ).forEach { (pair, icon) ->
+                            val (category, label) = pair
+                            NavigationBarItem(
+                                selected = pane == HomePane.PLANNER && selectedCategory == category,
+                                onClick = {
+                                    selectedCategory = category
+                                    pane = HomePane.PLANNER
+                                },
+                                icon = { Icon(icon, label) },
+                                label = { Text(label) },
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = PostmanOrange,
+                                    selectedTextColor = PostmanOrange,
+                                    indicatorColor = PostmanOrange.copy(alpha = 0.15f)
+                                )
+                            )
+                        }
                     }
                 }
             }
         ) { padding ->
             Box(Modifier.padding(padding).fillMaxSize()) {
-                Column {
-                    if (selectedCategory != TaskCategory.DSA && selectedCategory != TaskCategory.SYSTEM_DESIGN && !showQuestionsHistory && !showChatbot) {
-                        TabRow(
-                            selectedTabIndex = selectedTabIndex,
-                            containerColor = MaterialTheme.colorScheme.surface,
-                            contentColor = Color(0xFFFF9800),
-                            indicator = { tabPositions -> TabRowDefaults.SecondaryIndicator(Modifier.tabIndicatorOffset(tabPositions[selectedTabIndex]), color = Color(0xFFFF9800)) },
-                            divider = {}
-                        ) {
-                            freqTabs.forEachIndexed { index, title ->
-                                Tab(
-                                    selected = selectedTabIndex == index, 
-                                    onClick = { selectedTabIndex = index }, 
-                                    text = { Text(title, fontSize = 14.sp, fontWeight = if(selectedTabIndex == index) FontWeight.Bold else FontWeight.Normal) },
-                                    selectedContentColor = Color(0xFFFF9800),
-                                    unselectedContentColor = Color.Gray
-                                )
+                when (pane) {
+                    HomePane.CHAT -> ChatView(viewModel, chatMessages, isAILoading, isDarkTheme, questions) { showDailyEditor = true }
+                    HomePane.DSA -> LearningListView(
+                        title = "Linear & non-linear DSA",
+                        items = dsaPatterns.filter { it.category != "System Design" },
+                        isDarkTheme = isDarkTheme,
+                        onToggle = { viewModel.toggleDsaPattern(it) }
+                    )
+                    HomePane.SYSTEM_DESIGN -> LearningListView(
+                        title = "System design concepts",
+                        items = dsaPatterns.filter { it.category == "System Design" },
+                        isDarkTheme = isDarkTheme,
+                        onToggle = { viewModel.toggleDsaPattern(it) }
+                    )
+                    HomePane.PLANNER -> {
+                        Column(Modifier.fillMaxSize()) {
+                            FrequencyChips(
+                                selected = selectedFrequency,
+                                isDarkTheme = isDarkTheme,
+                                onSelect = { selectedFrequency = it }
+                            )
+                            Text(
+                                dateFormatter.format(Date(currentTime)),
+                                color = Color.Gray,
+                                fontSize = 12.sp,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                            )
+                            urgentTask?.let { task ->
+                                RemainingPopup(task, currentTime, isDarkTheme)
                             }
-                        }
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            listOf(
-                                TaskCategory.TASK to "Tasks",
-                                TaskCategory.STUDY to "Study",
-                                TaskCategory.MEETING to "Meetings"
-                            ).forEach { (category, label) ->
-                                FilterChip(
-                                    selected = scheduleCategory == category,
-                                    onClick = { scheduleCategory = category },
-                                    label = { Text(label) },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = Color(0xFFFF9800),
-                                        selectedLabelColor = Color.White
-                                    )
-                                )
-                            }
-                        }
-                        
-                        Text(
-                            text = dateFormatter.format(selectedDate.time),
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(start = 16.dp, top = 24.dp, bottom = 16.dp)
-                        )
-                    }
-
-                    when {
-                        showChatbot -> GeminiChatScreen(viewModel, chatMessages)
-                        showQuestionsHistory -> QuestionsHistoryView(questions)
-                        selectedCategory == TaskCategory.DSA -> DsaModuleView(viewModel, dsaPatterns.filter { it.category == "Arrays" || it.category == "Trees" || it.category == "Graphs" || it.category == "Sorting" })
-                        selectedCategory == TaskCategory.SYSTEM_DESIGN -> SystemDesignModuleView(viewModel, dsaPatterns.filter { it.category == "Scalability" || it.category == "Reliability" || it.category == "Databases" || it.category == "Communication" })
-                        else -> {
-                            if (filteredSortedTasks.isEmpty()) {
-                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                    Text("No tasks scheduled for this day.", color = Color.Gray)
+                            if (processedTasks.isEmpty()) {
+                                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                    Text("No ${selectedCategory.name.lowercase()} items for this filter.", color = Color.Gray)
                                 }
                             } else {
                                 LazyColumn(
-                                    modifier = Modifier.fillMaxSize(),
-                                    contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 96.dp),
-                                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                                    Modifier.weight(1f).fillMaxWidth(),
+                                    contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 96.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    items(filteredSortedTasks, key = { it.id }) { task ->
-                                        TaskItem(
+                                    items(processedTasks, key = { it.id }) { task ->
+                                        TaskItemRow(
                                             task = task,
                                             currentTime = currentTime,
-                                            onDelete = { viewModel.deleteTask(task) },
-                                            onToggleCompletion = { completed -> 
-                                                viewModel.setTaskCompletion(task, completed)
+                                            isDarkTheme = isDarkTheme,
+                                            onDelete = { if (task.status == TaskStatus.ACTIVE) taskToDelete = task },
+                                            onToggle = { checked ->
+                                                val started = currentTime >= TaskTimes.startMillis(task)
+                                                if (checked && task.status == TaskStatus.ACTIVE && started) {
+                                                    taskToComplete = task
+                                                }
                                             }
                                         )
                                     }
                                 }
+                            }
+                        }
+                    }
+                }
+
+                if (pane != HomePane.CHAT) {
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(end = 16.dp, bottom = 16.dp),
+                        horizontalAlignment = Alignment.End,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        FloatingActionButton(
+                            onClick = { pane = HomePane.CHAT },
+                            containerColor = PostmanDeep,
+                            contentColor = Color.White,
+                            shape = CircleShape,
+                            modifier = Modifier.size(52.dp)
+                        ) {
+                            Icon(
+                                painter = painterResource(id = R.drawable.ic_beakai_chat),
+                                contentDescription = "BeakAI chatbot",
+                                modifier = Modifier.size(26.dp)
+                            )
+                        }
+                        if (pane == HomePane.PLANNER) {
+                            FloatingActionButton(
+                                onClick = { showDialog = true },
+                                containerColor = PostmanOrange,
+                                contentColor = Color.White,
+                                shape = CircleShape
+                            ) {
+                                Icon(Icons.Default.Add, "Add")
                             }
                         }
                     }
@@ -341,261 +348,385 @@ fun TaskScreen(
     if (showDialog) {
         AddTaskDialog(
             onDismiss = { showDialog = false },
-            onConfirm = { name, desc, assistance, h, m, freq, cat, d, mo, y, dow ->
-                viewModel.addTask(
-                    title = name,
-                    description = desc,
-                    aiAssistance = assistance,
-                    priority = 1,
-                    frequency = freq,
-                    category = cat,
-                    hour = h,
-                    minute = m,
-                    dayOfMonth = d,
-                    month = mo,
-                    year = y,
-                    dayOfWeek = dow
-                )
+            onConfirm = { name, desc, h, m, eh, em, hasEnd, freq, cat, date ->
+                viewModel.addTask(name, desc, freq, cat, h, m, eh, em, hasEnd, date)
                 showDialog = false
             },
-            initialCategory = scheduleCategory,
-            onRequestAssistance = { name, description, onResult ->
-                viewModel.requestTaskAssistance(name, description, onResult)
+            initialCategory = selectedCategory,
+            initialFrequency = selectedFrequency,
+            isDarkTheme = isDarkTheme
+        )
+    }
+
+    if (taskToDelete != null) {
+        ConfirmDialog(
+            title = "Delete",
+            text = "Delete this active item? Achieved and expired items cannot be changed.",
+            confirm = "DELETE",
+            isDarkTheme = isDarkTheme,
+            onDismiss = { taskToDelete = null },
+            onConfirm = {
+                viewModel.deleteTask(taskToDelete!!)
+                taskToDelete = null
+            }
+        )
+    }
+
+    if (taskToComplete != null) {
+        ConfirmDialog(
+            title = "Mark achieved",
+            text = "Tick this as achieved? It will be struck through in green and become immutable.",
+            confirm = "CONFIRM",
+            isDarkTheme = isDarkTheme,
+            confirmColor = ActiveGreen,
+            onDismiss = { taskToComplete = null },
+            onConfirm = {
+                viewModel.setTaskCompletion(taskToComplete!!, true)
+                taskToComplete = null
             }
         )
     }
 
     if (showLogoutConfirm) {
-        AlertDialog(
-            onDismissRequest = { showLogoutConfirm = false },
-            title = { Text("Logout") },
-            text = {
-                Column {
-                    Text("Current mail ID")
-                    Text(
-                        text = userEmail ?: "Not signed in",
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFFFF9800)
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Text("Are you sure you want to logout?")
-                }
-            },
-            confirmButton = { TextButton(onClick = { onLogout(); showLogoutConfirm = false }) { Text("Logout", color = Color.Red) } },
-            dismissButton = { TextButton(onClick = { showLogoutConfirm = false }) { Text("Cancel") } }
+        ConfirmDialog(
+            title = "Logout",
+            text = "Logout from ${userEmail ?: "this account"}?",
+            confirm = "LOGOUT",
+            isDarkTheme = isDarkTheme,
+            onDismiss = { showLogoutConfirm = false },
+            onConfirm = {
+                onLogout()
+                showLogoutConfirm = false
+            }
         )
     }
 
     if (showExitConfirm) {
-        AlertDialog(
-            onDismissRequest = { showExitConfirm = false },
-            title = { Text("Exit App") },
-            text = { Text("Do you want to exit BeakAI?") },
-            confirmButton = { TextButton(onClick = { (context as? Activity)?.finish(); showExitConfirm = false }) { Text("Exit") } },
-            dismissButton = { TextButton(onClick = { showExitConfirm = false }) { Text("Stay") } }
+        ConfirmDialog(
+            title = "Exit",
+            text = "Exit the app?",
+            confirm = "EXIT",
+            isDarkTheme = isDarkTheme,
+            onDismiss = { showExitConfirm = false },
+            onConfirm = {
+                (context as? Activity)?.moveTaskToBack(true)
+                showExitConfirm = false
+            }
+        )
+    }
+
+    if (showDailyEditor) {
+        DailyInterviewDialog(
+            viewModel = viewModel,
+            isDarkTheme = isDarkTheme,
+            onDismiss = { showDailyEditor = false }
         )
     }
 }
 
 @Composable
-fun TaskItem(task: Task, currentTime: Long, onDelete: (Task) -> Unit, onToggleCompletion: (Boolean) -> Unit) {
-    val remainingMillis = task.scheduledTimestamp - currentTime
-    val isExpired = task.status == TaskStatus.EXPIRED
-    val isAchieved = task.status == TaskStatus.ACHIEVED
-    val isActive = task.status == TaskStatus.ACTIVE
-    val statusColor = when {
-        isAchieved -> Color(0xFF2E7D32)
-        isExpired -> Color(0xFFC62828)
-        else -> MaterialTheme.colorScheme.onSurface
+private fun DailyInterviewDialog(
+    viewModel: TaskViewModel,
+    isDarkTheme: Boolean,
+    onDismiss: () -> Unit
+) {
+    val savedQ by viewModel.dailyQuestion.collectAsState()
+    val savedA by viewModel.dailyAnswer.collectAsState()
+    val savedCustom by viewModel.useCustomDaily.collectAsState()
+    val saving by viewModel.isDailySaving.collectAsState()
+    var question by remember { mutableStateOf(savedQ) }
+    var useCustom by remember { mutableStateOf(savedCustom) }
+
+    AlertDialog(
+        onDismissRequest = { if (!saving) onDismiss() },
+        containerColor = if (isDarkTheme) DarkGrey else Color.White,
+        title = { Text("Daily interview question", color = PostmanOrange, fontWeight = FontWeight.Bold) },
+        text = {
+            Column {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Switch(
+                        checked = useCustom,
+                        onCheckedChange = { if (!saving) useCustom = it },
+                        colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = PostmanOrange)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text("Use my question at 6:00 AM", fontSize = 13.sp)
+                }
+                Text(
+                    if (useCustom) "Enter the question. BeakAI generates the answer — you do not type the answer."
+                    else "BeakAI will send a different interview question and answer each day at 6:00 AM.",
+                    color = Color.Gray,
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(bottom = 8.dp)
+                )
+                if (useCustom) {
+                    OutlinedTextField(
+                        value = question,
+                        onValueChange = { question = it },
+                        label = { Text("Question") },
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = !saving,
+                        minLines = 2
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text("BeakAI answer", color = PostmanOrange, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    if (saving) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), color = PostmanOrange, strokeWidth = 2.dp)
+                            Spacer(Modifier.width(8.dp))
+                            Text("BeakAI is writing the answer...", color = Color.Gray, fontSize = 12.sp)
+                        }
+                    } else if (savedA.isNotBlank()) {
+                        Text(savedA, color = if (isDarkTheme) Color.White else Color.Black, fontSize = 13.sp)
+                    } else {
+                        Text("Save to let BeakAI retrieve the answer.", color = Color.Gray, fontSize = 12.sp)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { viewModel.saveDailyInterview(question, useCustom) },
+                enabled = !saving && (!useCustom || question.isNotBlank()),
+                colors = ButtonDefaults.buttonColors(containerColor = PostmanOrange)
+            ) {
+                Text(if (saving) "SAVING" else if (useCustom) "GENERATE & SAVE" else "SAVE")
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss, enabled = !saving) { Text("Close", color = Color.Gray) } }
+    )
+}
+
+@Composable
+private fun FrequencyChips(
+    selected: TaskFrequency,
+    isDarkTheme: Boolean,
+    onSelect: (TaskFrequency) -> Unit
+) {
+    val options = listOf(
+        TaskFrequency.ONCE to "Once",
+        TaskFrequency.DAILY to "Daily",
+        TaskFrequency.WEEKLY to "Weekly",
+        TaskFrequency.MONTHLY to "Monthly"
+    )
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        options.forEach { (freq, label) ->
+            val on = selected == freq
+            FilterChip(
+                selected = on,
+                onClick = { onSelect(freq) },
+                label = { Text(label) },
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = PostmanOrange,
+                    selectedLabelColor = Color.White,
+                    containerColor = if (isDarkTheme) DarkGrey else Color(0xFFFFF3EE)
+                )
+            )
+        }
     }
-    
-    val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
-    
-    val animatedScale by animateFloatAsState(
-        targetValue = if (isPressed) 0.96f else 1f,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
-        label = "scale"
-    )
-    val animatedElevation by animateDpAsState(
-        targetValue = if (isPressed) 12.dp else 4.dp,
-        label = "elevation"
-    )
+}
+
+@Composable
+private fun RemainingPopup(task: Task, currentTime: Long, isDarkTheme: Boolean) {
+    val start = TaskTimes.startMillis(task)
+    val end = TaskTimes.endMillis(task)
+    val beforeStart = start > currentTime
+    val remaining = if (beforeStart) start - currentTime else end - currentTime
+    val label = if (beforeStart) "Starts in" else "Ends in"
+    Card(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+        colors = CardDefaults.cardColors(containerColor = PostmanOrange),
+        shape = RoundedCornerShape(12.dp)
+    ) {
+        Column(Modifier.padding(12.dp)) {
+            Text("Remaining time", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            Text("${task.title} · $label ${TaskTimes.formatCountdown(remaining)}", color = Color.White, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+@Composable
+fun DrawerItem(label: String, icon: ImageVector, isSelected: Boolean, onClick: () -> Unit) {
+    Surface(
+        modifier = Modifier.fillMaxWidth().height(48.dp).clickable { onClick() },
+        color = if (isSelected) PostmanOrange.copy(alpha = 0.12f) else Color.Transparent,
+        shape = RoundedCornerShape(8.dp)
+    ) {
+        Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null, tint = if (isSelected) PostmanOrange else Color.Gray, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(16.dp))
+            Text(label, color = if (isSelected) PostmanOrange else Color.Gray, fontSize = 14.sp, fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal)
+        }
+    }
+}
+
+@Composable
+fun TaskItemRow(
+    task: Task,
+    currentTime: Long,
+    isDarkTheme: Boolean,
+    onDelete: () -> Unit,
+    onToggle: (Boolean) -> Unit
+) {
+    val achieved = task.status == TaskStatus.ACHIEVED
+    val expired = task.status == TaskStatus.EXPIRED
+    val active = task.status == TaskStatus.ACTIVE
+    val strikeColor = when {
+        achieved -> ActiveGreen
+        expired -> ExpiredRed
+        else -> if (isDarkTheme) Color.White else Color.Black
+    }
+    val start = TaskTimes.startMillis(task)
+    val end = TaskTimes.endMillis(task)
+    val started = currentTime >= start
+    val canAchieve = active && started
+    val remainingLabel = if (active) {
+        if (!started) "Starts in ${TaskTimes.formatCountdown(start - currentTime)}"
+        else "Ends in ${TaskTimes.formatCountdown(end - currentTime)}"
+    } else null
 
     Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .scale(animatedScale)
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                onClick = { /* Tactile interaction feedback */ }
-            )
-            .shadow(animatedElevation, RoundedCornerShape(20.dp)),
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surface
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = animatedElevation),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        colors = CardDefaults.cardColors(containerColor = if (isDarkTheme) DarkGrey else Color.White),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        border = BorderStroke(1.dp, PostmanOrange.copy(alpha = 0.25f))
     ) {
-        Row(
-            modifier = Modifier.padding(20.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (isExpired) {
-                Icon(
-                    Icons.Default.Close,
-                    contentDescription = "Expired",
-                    tint = Color(0xFFC62828),
-                    modifier = Modifier.size(28.dp)
-                )
+        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (expired) {
+                Icon(Icons.Default.Close, "Expired", tint = ExpiredRed, modifier = Modifier.size(28.dp))
             } else {
                 Checkbox(
-                    checked = isAchieved,
-                    onCheckedChange = { if (isActive) onToggleCompletion(it) },
-                    enabled = isActive,
+                    checked = achieved,
+                    onCheckedChange = if (canAchieve) onToggle else null,
+                    enabled = canAchieve,
                     colors = CheckboxDefaults.colors(
-                        checkedColor = Color(0xFF2E7D32),
-                        uncheckedColor = MaterialTheme.colorScheme.onSurface,
-                        checkmarkColor = Color.White,
-                        disabledCheckedColor = Color(0xFF2E7D32),
-                        disabledUncheckedColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f)
+                        checkedColor = ActiveGreen,
+                        uncheckedColor = PostmanOrange,
+                        disabledCheckedColor = ActiveGreen,
+                        disabledUncheckedColor = Color.Gray
                     )
                 )
             }
-            
-            Spacer(Modifier.width(12.dp))
-
-            Column(modifier = Modifier.weight(1f)) {
+            Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
                 Text(
-                    text = task.title,
-                    style = MaterialTheme.typography.titleMedium,
+                    task.title,
                     fontWeight = FontWeight.Bold,
-                    color = statusColor,
-                    textDecoration = if (isActive) null else TextDecoration.LineThrough,
+                    color = strikeColor,
+                    textDecoration = if (active) null else TextDecoration.LineThrough
                 )
                 if (task.description.isNotBlank()) {
                     Text(
-                        text = task.description,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = statusColor,
-                        textDecoration = if (isActive) null else TextDecoration.LineThrough,
-                        maxLines = 2
+                        task.description,
+                        color = strikeColor.copy(alpha = 0.8f),
+                        fontSize = 12.sp,
+                        maxLines = 2,
+                        textDecoration = if (active) null else TextDecoration.LineThrough
                     )
                 }
-                if (task.aiAssistance.isNotBlank()) {
-                    Text(
-                        text = "AI: ${task.aiAssistance}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = statusColor,
-                        textDecoration = if (isActive) null else TextDecoration.LineThrough,
-                        maxLines = 2
-                    )
-                }
-                Spacer(Modifier.height(4.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.AccessTime, null, modifier = Modifier.size(16.dp), tint = statusColor)
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = formatTimeWithAmPm(task.hour, task.minute),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = statusColor,
-                        fontWeight = FontWeight.Medium,
-                        textDecoration = if (isActive) null else TextDecoration.LineThrough
-                    )
-                }
-            }
-
-            Column(horizontalAlignment = Alignment.End) {
-                if (isActive) {
-                    Text("REMAINING", fontSize = 10.sp, color = Color.Gray, fontWeight = FontWeight.Black)
-                    Text(
-                        formatCountdown(remainingMillis),
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                } else if (isAchieved) {
-                    Text("ACHIEVED", fontWeight = FontWeight.Black, fontSize = 11.sp, color = Color(0xFF2E7D32))
+                val timeLine = if (task.hasEndTime && task.category != TaskCategory.MEETING) {
+                    "${TaskTimes.formatAmPm(task.hour, task.minute)} – ${TaskTimes.formatAmPm(task.endHour, task.endMinute)}"
                 } else {
-                    Text("EXPIRED", fontWeight = FontWeight.Black, fontSize = 11.sp, color = Color(0xFFC62828))
+                    TaskTimes.formatAmPm(task.hour, task.minute)
                 }
+                Text(timeLine, color = Color.Gray, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))
+                remainingLabel?.let {
+                    Text(it, color = PostmanOrange, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
+                if (active && !started) {
+                    Text(
+                        "Achieve is enabled only after start time",
+                        color = Color.Gray,
+                        fontSize = 10.sp
+                    )
+                }
+                if (achieved) {
+                    val completedAt = if (task.lastCompletedTimestamp > 0) {
+                        SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault())
+                            .format(Date(task.lastCompletedTimestamp))
+                    } else {
+                        "now"
+                    }
+                    Text("ACHIEVED", color = ActiveGreen, fontSize = 10.sp, fontWeight = FontWeight.Black)
+                    Text("Completed at $completedAt", color = ActiveGreen, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                }
+                if (expired) Text("EXPIRED", color = ExpiredRed, fontSize = 10.sp, fontWeight = FontWeight.Black)
             }
-            
-            if (isActive) {
-                Spacer(Modifier.width(12.dp))
-                IconButton(onClick = { onDelete(task) }) {
-                    Icon(Icons.Default.Delete, "Delete", tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f), modifier = Modifier.size(20.dp))
+            if (active) {
+                IconButton(onClick = onDelete) {
+                    Icon(Icons.Default.Delete, "Delete", tint = Color.Gray, modifier = Modifier.size(20.dp))
                 }
             }
         }
     }
 }
 
-fun formatTimeWithAmPm(hour: Int, minute: Int): String {
-    val calendar = Calendar.getInstance().apply {
-        set(Calendar.HOUR_OF_DAY, hour)
-        set(Calendar.MINUTE, minute)
-    }
-    return SimpleDateFormat("hh:mm a", Locale.getDefault()).format(calendar.time)
-}
-
-fun formatCountdown(millis: Long): String {
-    if (millis <= 0) return "00:00:00"
-    val totalSeconds = millis / 1000
-    val hours = totalSeconds / 3600
-    val minutes = (totalSeconds % 3600) / 60
-    val seconds = totalSeconds % 60
-    return String.format(Locale.getDefault(), "%02d:%02d:%02d", hours, minutes, seconds)
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AddTaskDialog(
     onDismiss: () -> Unit,
-    onConfirm: (String, String, String, Int, Int, TaskFrequency, TaskCategory, Int?, Int?, Int?, Int?) -> Unit,
+    onConfirm: (String, String, Int, Int, Int, Int, Boolean, TaskFrequency, TaskCategory, Long) -> Unit,
     initialCategory: TaskCategory,
-    onRequestAssistance: (String, String, (String) -> Unit) -> Unit
+    initialFrequency: TaskFrequency,
+    isDarkTheme: Boolean
 ) {
-    var taskName by remember { mutableStateOf("") }
-    var taskDescription by remember { mutableStateOf("") }
-    var aiAssistance by remember { mutableStateOf("") }
-    var aiLoading by remember { mutableStateOf(false) }
+    val isMeeting = initialCategory == TaskCategory.MEETING
+    var title by remember { mutableStateOf("") }
+    var desc by remember { mutableStateOf("") }
     var hour by remember { mutableIntStateOf(Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) }
     var minute by remember { mutableIntStateOf(Calendar.getInstance().get(Calendar.MINUTE)) }
-    var frequency by remember { mutableStateOf(TaskFrequency.DAILY) }
-    var category by remember {
-        mutableStateOf(
-            if (initialCategory == TaskCategory.STUDY || initialCategory == TaskCategory.MEETING) initialCategory
-            else TaskCategory.TASK
-        )
-    }
-    
-    var selectedDate by remember { mutableStateOf(Calendar.getInstance()) }
+    var endHour by remember { mutableIntStateOf((hour + 1) % 24) }
+    var endMinute by remember { mutableIntStateOf(minute) }
+    var freq by remember { mutableStateOf(initialFrequency) }
+    var selectedDate by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var pickingStart by remember { mutableStateOf(true) }
+    var showDatePicker by remember { mutableStateOf(false) }
     var showTimePicker by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    if (showDatePicker) {
+        val datePickerState = rememberDatePickerState(initialSelectedDateMillis = selectedDate)
+        DatePickerDialog(
+            onDismissRequest = { showDatePicker = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    selectedDate = datePickerState.selectedDateMillis ?: selectedDate
+                    showDatePicker = false
+                }) { Text("OK", color = PostmanOrange) }
+            }
+        ) { DatePicker(state = datePickerState, colors = DatePickerDefaults.colors(selectedDayContainerColor = PostmanOrange)) }
+    }
 
     if (showTimePicker) {
-        val timePickerState = rememberTimePickerState(initialHour = hour, initialMinute = minute, is24Hour = false)
+        val timePickerState = rememberTimePickerState(
+            initialHour = if (pickingStart) hour else endHour,
+            initialMinute = if (pickingStart) minute else endMinute,
+            is24Hour = false
+        )
         AlertDialog(
             onDismissRequest = { showTimePicker = false },
             confirmButton = {
                 TextButton(onClick = {
-                    hour = timePickerState.hour
-                    minute = timePickerState.minute
+                    if (pickingStart) {
+                        hour = timePickerState.hour
+                        minute = timePickerState.minute
+                    } else {
+                        endHour = timePickerState.hour
+                        endMinute = timePickerState.minute
+                    }
                     showTimePicker = false
-                }) { Text("OK", color = Color(0xFFFF9800)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { showTimePicker = false }) { Text("Cancel", color = Color.Gray) }
+                }) { Text("SET", color = PostmanOrange) }
             },
             text = {
-                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxWidth()) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("Mandatory AM/PM Time Picker", style = MaterialTheme.typography.labelSmall, color = Color.Gray)
-                        Spacer(Modifier.height(16.dp))
-                        TimePicker(state = timePickerState)
-                    }
+                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (pickingStart) "Start time (AM/PM)" else "End time (AM/PM)", fontWeight = FontWeight.Bold, color = PostmanOrange)
+                    TimePicker(timePickerState, colors = TimePickerDefaults.colors(selectorColor = PostmanOrange))
                 }
             }
         )
@@ -603,215 +734,145 @@ fun AddTaskDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = if (isDarkTheme) DarkGrey else Color.White,
         properties = DialogProperties(usePlatformDefaultWidth = false),
         modifier = Modifier.fillMaxWidth().padding(16.dp),
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                Text("Mandatory Details", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold, color = Color(0xFFFF9800))
+                Text("Add ${initialCategory.name.lowercase()}", style = MaterialTheme.typography.titleLarge, color = PostmanOrange, fontWeight = FontWeight.Black)
                 Spacer(Modifier.height(16.dp))
-                
-                // MANDATORY FIELD: TASK NAME
                 OutlinedTextField(
-                    value = taskName,
-                    onValueChange = { taskName = it },
-                    label = { Text("Task Name (Mandatory)") },
+                    value = title,
+                    onValueChange = { title = it },
+                    label = { Text("Name") },
                     modifier = Modifier.fillMaxWidth(),
-                    isError = taskName.isBlank(),
-                    shape = RoundedCornerShape(12.dp)
+                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = PostmanOrange, focusedLabelColor = PostmanOrange)
                 )
                 Spacer(Modifier.height(8.dp))
-                
-                // MANDATORY FIELD: TASK DESCRIPTION
                 OutlinedTextField(
-                    value = taskDescription,
-                    onValueChange = { taskDescription = it },
-                    label = { Text("Task Description (Mandatory)") },
+                    value = desc,
+                    onValueChange = { desc = it },
+                    label = { Text("Description") },
                     modifier = Modifier.fillMaxWidth(),
-                    isError = taskDescription.isBlank(),
-                    shape = RoundedCornerShape(12.dp),
-                    minLines = 2
+                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = PostmanOrange, focusedLabelColor = PostmanOrange)
                 )
-
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(16.dp))
+                Text("Repeat", fontWeight = FontWeight.Bold)
+                Row(Modifier.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    listOf(TaskFrequency.ONCE to "Once", TaskFrequency.DAILY to "Daily", TaskFrequency.WEEKLY to "Weekly", TaskFrequency.MONTHLY to "Monthly").forEach { (f, label) ->
+                        Box(
+                            Modifier.weight(1f).height(36.dp).clip(RoundedCornerShape(8.dp))
+                                .background(if (freq == f) PostmanOrange else if (isDarkTheme) PureBlack else Color(0xFFFFF3EE))
+                                .clickable { freq = f },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(label, color = if (freq == f) Color.White else Color.Gray, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
                 Button(
-                    onClick = {
-                        aiLoading = true
-                        onRequestAssistance(taskName, taskDescription) { result ->
-                            aiAssistance = result
-                            aiLoading = false
-                        }
-                    },
-                    enabled = taskName.isNotBlank() && taskDescription.isNotBlank() && !aiLoading,
-                    modifier = Modifier.fillMaxWidth().height(48.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00BFA5)),
-                    shape = RoundedCornerShape(12.dp)
+                    onClick = { showDatePicker = true },
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = if (isDarkTheme) PureBlack else Color(0xFFFFF3EE)),
+                    border = BorderStroke(1.dp, PostmanOrange.copy(alpha = 0.4f))
                 ) {
-                    Text(if (aiLoading) "Getting assistance..." else "AI Assistance", color = Color.White, fontWeight = FontWeight.Bold)
+                    val df = SimpleDateFormat("dd MMM yyyy", Locale.getDefault())
+                    Text("Date: ${df.format(Date(selectedDate))}", color = PostmanOrange)
                 }
                 Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = aiAssistance,
-                    onValueChange = { aiAssistance = it },
-                    label = { Text("AI Assistance") },
+                Button(
+                    onClick = { pickingStart = true; showTimePicker = true },
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    minLines = 2
-                )
-
-                Spacer(Modifier.height(16.dp))
-                Text("Category", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
-                Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(
-                        TaskCategory.TASK to "Tasks",
-                        TaskCategory.STUDY to "Study",
-                        TaskCategory.MEETING to "Meetings"
-                    ).forEach { (cat, label) ->
-                        val selected = category == cat
-                        Surface(
-                            modifier = Modifier.weight(1f).clickable { category = cat },
-                            shape = RoundedCornerShape(8.dp),
-                            border = BorderStroke(1.dp, if (selected) Color.Transparent else Color.Gray),
-                            color = if (selected) Color(0xFFFF9800) else Color.Transparent
-                        ) {
-                            Text(
-                                label,
-                                modifier = Modifier.padding(vertical = 8.dp),
-                                textAlign = TextAlign.Center,
-                                color = if (selected) Color.White else Color.Gray,
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                        }
-                    }
-                }
-                
-                Spacer(Modifier.height(16.dp))
-                val datePickerState = rememberDatePickerState(initialSelectedDateMillis = selectedDate.timeInMillis)
-                DatePicker(
-                    state = datePickerState, 
-                    showModeToggle = false, 
-                    title = null, 
-                    headline = null,
-                    colors = DatePickerDefaults.colors(
-                        selectedDayContainerColor = Color(0xFFFF9800),
-                        todayDateBorderColor = Color(0xFFFF9800)
-                    )
-                )
-                LaunchedEffect(datePickerState.selectedDateMillis) {
-                    datePickerState.selectedDateMillis?.let { selectedDate.timeInMillis = it }
-                }
-
-                Spacer(Modifier.height(16.dp))
-                Text("Set Alarm (AM/PM Mandatory)", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
-                Card(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+                    colors = ButtonDefaults.buttonColors(containerColor = if (isDarkTheme) PureBlack else Color(0xFFFFF3EE)),
+                    border = BorderStroke(1.dp, PostmanOrange.copy(alpha = 0.4f))
                 ) {
-                    Column(Modifier.padding(16.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("Alarm Time: ", style = MaterialTheme.typography.bodyLarge)
-                            Text(formatTimeWithAmPm(hour, minute), 
-                                color = Color(0xFFFF9800), fontWeight = FontWeight.Bold)
-                            Spacer(Modifier.weight(1f))
-                            Button(onClick = { showTimePicker = true }, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF9800))) {
-                                Text("Select Time")
+                    Text(
+                        if (isMeeting) "Meeting time: ${TaskTimes.formatAmPm(hour, minute)}"
+                        else "Start time: ${TaskTimes.formatAmPm(hour, minute)}",
+                        color = PostmanOrange
+                    )
+                }
+                if (!isMeeting) {
+                    Spacer(Modifier.height(8.dp))
+                    Button(
+                        onClick = { pickingStart = false; showTimePicker = true },
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(containerColor = if (isDarkTheme) PureBlack else Color(0xFFFFF3EE)),
+                        border = BorderStroke(1.dp, PostmanOrange.copy(alpha = 0.4f))
+                    ) {
+                        Text("End time: ${TaskTimes.formatAmPm(endHour, endMinute)}", color = PostmanOrange)
+                    }
+                    Text("Prenotify 5 minutes before start and before end.", color = Color.Gray, fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp))
+                } else {
+                    Text("Prenotify 5 minutes before the meeting. No end time.", color = Color.Gray, fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp))
+                }
+                error?.let { Text(it, color = ExpiredRed, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp)) }
+                Spacer(Modifier.height(20.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = onDismiss, Modifier.weight(1f)) { Text("CANCEL", color = Color.Gray) }
+                    Button(
+                        onClick = {
+                            if (title.isBlank() || desc.isBlank()) {
+                                error = "Name and description are required."
+                                return@Button
                             }
-                        }
-                    }
+                            val hasEnd = !isMeeting
+                            if (hasEnd) {
+                                val start = hour * 60 + minute
+                                val end = endHour * 60 + endMinute
+                                if (end <= start) {
+                                    error = "End time must be after start time."
+                                    return@Button
+                                }
+                            }
+                            onConfirm(title, desc, hour, minute, endHour, endMinute, hasEnd, freq, initialCategory, selectedDate)
+                        },
+                        Modifier.weight(1f),
+                        colors = ButtonDefaults.buttonColors(containerColor = PostmanOrange)
+                    ) { Text("SAVE") }
                 }
-
-                Spacer(Modifier.height(16.dp))
-                Text("Repetitions", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
-                Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TaskFrequency.entries.forEach { freq ->
-                        val selected = frequency == freq
-                        Surface(
-                            modifier = Modifier.weight(1f).clickable { frequency = freq },
-                            shape = RoundedCornerShape(8.dp),
-                            border = BorderStroke(1.dp, if(selected) Color.Transparent else Color.Gray),
-                            color = if(selected) Color(0xFF3F3F46) else Color.Transparent
-                        ) {
-                            Text(freq.name.lowercase().replaceFirstChar { it.uppercase() }, modifier = Modifier.padding(vertical = 8.dp), textAlign = TextAlign.Center,
-                                color = if(selected) Color.White else Color.Gray, style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
-                }
-                
             }
         },
-        confirmButton = {
-            Button(
-                onClick = {
-                    if (taskName.isNotBlank() && taskDescription.isNotBlank()) {
-                        onConfirm(
-                            taskName,
-                            taskDescription,
-                            aiAssistance,
-                            hour,
-                            minute,
-                            frequency,
-                            category,
-                            selectedDate.get(Calendar.DAY_OF_MONTH),
-                            selectedDate.get(Calendar.MONTH),
-                            selectedDate.get(Calendar.YEAR),
-                            selectedDate.get(Calendar.DAY_OF_WEEK)
-                        )
-                    }
-                },
-                enabled = taskName.isNotBlank() && taskDescription.isNotBlank(),
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF9800)),
-                shape = RoundedCornerShape(24.dp)
-            ) {
-                Text("Finalize Task", color = Color.White, fontWeight = FontWeight.Bold)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel", color = Color(0xFFFF9800), fontWeight = FontWeight.Bold)
-            }
-        }
+        confirmButton = {}
     )
 }
 
 @Composable
-fun QuestionsHistoryView(questions: List<Question>) {
-    val sdf = remember { SimpleDateFormat("dd MMM yyyy", Locale.getDefault()) }
-    LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        item { Text("Your Daily Learning", style = MaterialTheme.typography.headlineMedium, color = Color(0xFFE65100), fontWeight = FontWeight.Bold) }
-        items(questions.reversed()) { q ->
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f))
-            ) {
-                Column(Modifier.padding(16.dp)) {
-                    Text(sdf.format(Date(q.timestamp)), style = MaterialTheme.typography.labelSmall, color = Color.Gray)
-                    Spacer(Modifier.height(8.dp))
-                    Text("Q: ${q.question}", fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(8.dp))
-                    Text("A: ${q.answer}", style = MaterialTheme.typography.bodyMedium)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun GeminiChatScreen(vm: TaskViewModel, msgs: List<Pair<String, Boolean>>) {
+fun ChatView(
+    vm: TaskViewModel,
+    msgs: List<Pair<String, Boolean>>,
+    isLoading: Boolean,
+    isDarkTheme: Boolean,
+    questions: List<Question>,
+    onEditDaily: () -> Unit = {}
+) {
     val apiKey by vm.geminiApiKey.collectAsState()
     val modelName by vm.geminiModelName.collectAsState()
     var text by remember { mutableStateOf("") }
     var showKeyDialog by remember { mutableStateOf(false) }
     var tempKey by remember { mutableStateOf(apiKey) }
     var tempModel by remember { mutableStateOf(modelName) }
-    
     val listState = rememberLazyListState()
+    val todayQuestion = questions.firstOrNull()
+
+    LaunchedEffect(Unit) {
+        if (apiKey.isBlank() || modelName.isBlank()) {
+            tempKey = apiKey
+            tempModel = modelName
+            showKeyDialog = true
+        }
+    }
     LaunchedEffect(msgs.size) { if (msgs.isNotEmpty()) listState.animateScrollToItem(msgs.size - 1) }
 
     if (showKeyDialog) {
         AlertDialog(
             onDismissRequest = { showKeyDialog = false },
-            title = { Text("AI Assistant settings") },
+            containerColor = if (isDarkTheme) DarkGrey else Color.White,
+            title = { Text("Connect Gemini", color = PostmanOrange, fontWeight = FontWeight.Bold) },
             text = {
                 Column {
+                    Text("Paste your free-tier API key and model name. Use ${GeminiService.CURRENT_FREE_MODEL}. gemini-2.0-flash is retired.", fontSize = 13.sp)
+                    Spacer(Modifier.height(12.dp))
                     OutlinedTextField(
                         value = tempKey,
                         onValueChange = { tempKey = it },
@@ -819,122 +880,115 @@ fun GeminiChatScreen(vm: TaskViewModel, msgs: List<Pair<String, Boolean>>) {
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true
                     )
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(8.dp))
                     OutlinedTextField(
                         value = tempModel,
                         onValueChange = { tempModel = it },
                         label = { Text("Model name") },
-                        placeholder = { Text("gemini-2.0-flash") },
+                        placeholder = { Text(GeminiService.CURRENT_FREE_MODEL) },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true
                     )
                 }
             },
             confirmButton = {
-                Button(onClick = {
-                    vm.updateGeminiSettings(tempKey, tempModel)
-                    showKeyDialog = false
-                }) { Text("Save") }
+                Button(
+                    onClick = {
+                        vm.updateGeminiSettings(tempKey, tempModel)
+                        showKeyDialog = false
+                    },
+                    enabled = tempKey.isNotBlank() && tempModel.isNotBlank(),
+                    colors = ButtonDefaults.buttonColors(containerColor = PostmanOrange)
+                ) { Text("Activate") }
             },
-            dismissButton = { TextButton(onClick = { showKeyDialog = false }) { Text("Cancel") } }
+            dismissButton = { TextButton(onClick = { showKeyDialog = false }) { Text("Later", color = Color.Gray) } }
         )
     }
 
-    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp).imePadding().navigationBarsPadding()) {
+    Column(Modifier.fillMaxSize().padding(16.dp).imePadding()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("Chat with BeakAI Mentor", style = MaterialTheme.typography.titleMedium)
-                Text(
-                    if (modelName.isBlank()) "Model not set" else modelName,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Color.Gray
-                )
+                Text("Placement prep · Java, Spring Boot, React, MySQL, DSA, System Design, Microservices", color = Color.Gray, fontSize = 12.sp)
+                Text(if (modelName.isBlank()) "Model not set" else modelName, color = PostmanOrange, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             }
-            FilledTonalButton(onClick = {
+            TextButton(onClick = {
                 tempKey = apiKey
                 tempModel = modelName
                 showKeyDialog = true
-            }) {
-                Icon(Icons.Default.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("API & model")
-            }
+            }) { Text("Key & model", color = PostmanOrange) }
         }
-        
-        if (apiKey.isBlank()) {
-            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(Icons.Default.VpnKey, null, modifier = Modifier.size(48.dp), tint = Color.LightGray)
-                    Text("API Key Required", fontWeight = FontWeight.Bold)
-                    Text("Use API & model above to set your key and model name.", textAlign = TextAlign.Center, color = Color.Gray)
-                }
+        TextButton(onClick = onEditDaily) { Text("Edit 6:00 AM question", color = PostmanOrange) }
+        todayQuestion?.let { q ->
+            Text("6:00 AM drill: ${q.question}", color = Color.Gray, fontSize = 11.sp, modifier = Modifier.padding(vertical = 6.dp), maxLines = 2)
+        }
+        if (apiKey.isBlank() || modelName.isBlank()) {
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Text("Save your Gemini API key and model name to activate the chatbot.", color = Color.Gray, textAlign = TextAlign.Center)
             }
         } else {
-            LazyColumn(Modifier.weight(1f), state = listState) { items(msgs) { (m, user) -> ChatBubble(m, user) } }
+            LazyColumn(Modifier.weight(1f), state = listState, verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(vertical = 10.dp)) {
+                items(msgs) { (m, user) ->
+                    Box(Modifier.fillMaxWidth(), contentAlignment = if (user) Alignment.CenterEnd else Alignment.CenterStart) {
+                        Surface(
+                            color = if (user) PostmanOrange else if (isDarkTheme) DarkGrey else Color(0xFFFFF3EE),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.widthIn(max = 300.dp)
+                        ) {
+                            Text(m, modifier = Modifier.padding(10.dp), color = if (user) Color.White else if (isDarkTheme) Color.White else Color.Black, fontSize = 14.sp)
+                        }
+                    }
+                }
+            }
         }
-
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 12.dp)
-        ) {
+        if (isLoading) Text("BeakAI is thinking...", color = PostmanOrange, fontSize = 12.sp, modifier = Modifier.padding(bottom = 6.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(
-                value = text, 
-                onValueChange = { text = it }, 
-                modifier = Modifier.weight(1f), 
-                shape = RoundedCornerShape(24.dp),
-                placeholder = { Text("Ask for a technical solution...") },
-                enabled = apiKey.isNotBlank()
+                value = text,
+                onValueChange = { text = it },
+                modifier = Modifier.weight(1f),
+                shape = CircleShape,
+                placeholder = { Text("Ask a technical / interview question...") },
+                enabled = apiKey.isNotBlank() && modelName.isNotBlank(),
+                colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = PostmanOrange, cursorColor = PostmanOrange)
             )
-            Button(
+            IconButton(
                 onClick = { if (text.isNotBlank()) { vm.askGemini(text); text = "" } },
-                enabled = apiKey.isNotBlank() && text.isNotBlank(),
-                modifier = Modifier.padding(start = 8.dp).height(56.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF9800)),
-                shape = RoundedCornerShape(16.dp)
+                enabled = apiKey.isNotBlank() && modelName.isNotBlank() && text.isNotBlank(),
+                modifier = Modifier.padding(start = 4.dp).background(PostmanOrange, CircleShape)
             ) {
-                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, tint = Color.White)
-                Spacer(Modifier.width(6.dp))
-                Text("Send", color = Color.White, fontWeight = FontWeight.Bold)
+                Icon(Icons.AutoMirrored.Filled.Send, null, tint = Color.White, modifier = Modifier.size(22.dp))
             }
         }
     }
 }
 
 @Composable
-fun ChatBubble(message: String, isUser: Boolean) {
-    Box(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), contentAlignment = if (isUser) Alignment.CenterEnd else Alignment.CenterStart) {
-        Surface(
-            color = if (isUser) Color(0xFFFF9800) else Color(0xFFEEEEEE), 
-            shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomStart = if (isUser) 16.dp else 0.dp, bottomEnd = if (isUser) 0.dp else 16.dp), 
-            modifier = Modifier.widthIn(max = 280.dp) 
-        ) { 
-            Text(
-                message, 
-                modifier = Modifier.padding(12.dp), 
-                color = if (isUser) Color.White else Color.Black, 
-                style = MaterialTheme.typography.bodyMedium
-            ) 
+fun LearningListView(
+    title: String,
+    items: List<DsaPattern>,
+    isDarkTheme: Boolean,
+    onToggle: (DsaPattern) -> Unit
+) {
+    val grouped = items.groupBy { it.category }
+    LazyColumn(
+        Modifier.fillMaxSize().padding(horizontal = 16.dp),
+        contentPadding = PaddingValues(bottom = 96.dp)
+    ) {
+        item {
+            Text(title, color = PostmanOrange, fontWeight = FontWeight.Black, fontSize = 18.sp, modifier = Modifier.padding(bottom = 12.dp, top = 4.dp))
         }
-    }
-}
-
-@Composable
-fun DsaModuleView(vm: TaskViewModel, patterns: List<DsaPattern>) {
-    val categories = remember { listOf("Arrays", "Trees", "Graphs", "Sorting") }
-    LazyColumn(Modifier.fillMaxSize().padding(16.dp)) {
-        item { Text("DSA Tracker", style = MaterialTheme.typography.headlineMedium, color = Color(0xFFE65100), fontWeight = FontWeight.Bold) }
-        items(categories) { cat ->
-            Text(cat, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 16.dp), color = MaterialTheme.colorScheme.primary)
-            val filteredPatterns = patterns.filter { it.category == cat }
-            if (filteredPatterns.isEmpty()) Text("No patterns saved.", style = MaterialTheme.typography.bodySmall, color = Color.Gray)
-            else {
-                Column {
-                    filteredPatterns.forEach { item -> 
-                        Row(verticalAlignment = Alignment.CenterVertically) { 
-                            Checkbox(checked = item.isCompleted, onCheckedChange = { vm.toggleDsaPattern(item.id, cat, item.patternName) })
-                            Text(item.patternName) 
-                        } 
-                    }
+        grouped.forEach { (category, rows) ->
+            item {
+                Text(category, fontWeight = FontWeight.Bold, color = if (isDarkTheme) Color.White else Color.Black, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
+            }
+            items(rows, key = { it.id }) { item ->
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Checkbox(
+                        checked = item.completed,
+                        onCheckedChange = { onToggle(item) },
+                        colors = CheckboxDefaults.colors(checkedColor = PostmanOrange)
+                    )
+                    Text(item.patternName, color = if (isDarkTheme) Color.White else Color.Black)
                 }
             }
         }
@@ -942,24 +996,21 @@ fun DsaModuleView(vm: TaskViewModel, patterns: List<DsaPattern>) {
 }
 
 @Composable
-fun SystemDesignModuleView(vm: TaskViewModel, patterns: List<DsaPattern>) {
-    val categories = remember { listOf("Scalability", "Reliability", "Databases", "Communication") }
-    LazyColumn(Modifier.fillMaxSize().padding(16.dp)) {
-        item { Text("System Design Library", style = MaterialTheme.typography.headlineMedium, color = Color(0xFF00BFA5), fontWeight = FontWeight.Bold) }
-        items(categories) { cat ->
-            Text(cat, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 16.dp), color = MaterialTheme.colorScheme.primary)
-            val filteredPatterns = patterns.filter { it.category == cat }
-            if (filteredPatterns.isEmpty()) Text("No topics found.", style = MaterialTheme.typography.bodySmall, color = Color.Gray)
-            else {
-                Column {
-                    filteredPatterns.forEach { item ->
-                        Row(verticalAlignment = Alignment.CenterVertically) { 
-                            Checkbox(checked = item.isCompleted, onCheckedChange = { vm.toggleDsaPattern(item.id, cat, item.patternName) })
-                            Text(item.patternName) 
-                        } 
-                    }
-                }
-            }
-        }
-    }
+private fun ConfirmDialog(
+    title: String,
+    text: String,
+    confirm: String,
+    isDarkTheme: Boolean,
+    confirmColor: Color = PostmanOrange,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = if (isDarkTheme) DarkGrey else Color.White,
+        title = { Text(title, color = confirmColor, fontWeight = FontWeight.Bold) },
+        text = { Text(text, color = if (isDarkTheme) Color.White else Color.Black) },
+        confirmButton = { TextButton(onClick = onConfirm) { Text(confirm, color = confirmColor) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("CANCEL", color = Color.Gray) } }
+    )
 }

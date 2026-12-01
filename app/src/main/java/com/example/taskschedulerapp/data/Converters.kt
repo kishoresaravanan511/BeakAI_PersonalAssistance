@@ -4,32 +4,26 @@ import androidx.room.TypeConverter
 
 class Converters {
     @TypeConverter
-    fun fromFrequency(value: TaskFrequency): String {
-        return value.name
-    }
+    fun fromFrequency(value: TaskFrequency): String = value.name
 
     @TypeConverter
     fun toFrequency(value: String): TaskFrequency {
-        return TaskFrequency.valueOf(value)
+        return runCatching { TaskFrequency.valueOf(value) }.getOrDefault(TaskFrequency.ONCE)
     }
 
     @TypeConverter
-    fun fromCategory(value: TaskCategory): String {
-        return value.name
-    }
+    fun fromCategory(value: TaskCategory): String = value.name
 
     @TypeConverter
     fun toCategory(value: String): TaskCategory {
-        return TaskCategory.valueOf(value)
+        return runCatching { TaskCategory.valueOf(value) }.getOrDefault(TaskCategory.TASK)
     }
 
     @TypeConverter
-    fun fromStatus(value: TaskStatus): String {
-        return value.name
-    }
+    fun fromStatus(value: TaskStatus): String = value.name
 
     @TypeConverter
     fun toStatus(value: String): TaskStatus {
-        return TaskStatus.valueOf(value)
+        return runCatching { TaskStatus.valueOf(value) }.getOrDefault(TaskStatus.ACTIVE)
     }
 }

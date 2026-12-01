@@ -7,7 +7,6 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.example.taskschedulerapp.MainActivity
 import com.example.taskschedulerapp.data.AppDatabase
@@ -18,86 +17,110 @@ import kotlinx.coroutines.launch
 
 class AlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        val taskId = intent.getIntExtra("TASK_ID", -1)
+        val taskId = intent.getIntExtra(AlarmScheduler.EXTRA_TASK_ID, -1)
         if (taskId == -1) return
+        val kind = runCatching {
+            AlarmKind.valueOf(intent.getStringExtra(AlarmScheduler.EXTRA_ALARM_KIND) ?: AlarmKind.START.name)
+        }.getOrDefault(AlarmKind.START)
+        val title = intent.getStringExtra(AlarmScheduler.EXTRA_TASK_TITLE) ?: "Scheduled item"
 
         CoroutineScope(Dispatchers.IO).launch {
             val db = AppDatabase.getDatabase(context)
             val task = db.taskDao().getTaskById(taskId)
-            
-            if (task != null && !task.isCompleted) {
-                val now = System.currentTimeMillis()
-                val scheduledTime = task.scheduledTimestamp
-                
-                // BUG FIX: "previous day tasks will notify on next day"
-                // If the alarm is triggered more than 5 minutes late (e.g. catch-up after reboot), 
-                // and it's not supposed to fire now, skip it.
-                // We allow a small window (5 mins) for system delays.
-                if (now - scheduledTime > 300000) { // 5 minutes threshold
-                    Log.d("AlarmReceiver", "Skipping stale alarm for: ${task.title}. Scheduled: $scheduledTime, Now: $now")
-                    
-                    // Still need to reschedule repeating tasks if they missed their window
-                    if (task.frequency != TaskFrequency.ONCE) {
-                        AlarmScheduler(context).scheduleAlarm(task)
-                    }
-                    return@launch
-                }
+            if (task == null || task.completed) return@launch
 
-                launch(Dispatchers.Main) {
-                    showNotification(context, task.id, task.title)
-                }
-                
-                // Reschedule if repeating
-                if (task.frequency != TaskFrequency.ONCE) {
-                    AlarmScheduler(context).scheduleAlarm(task)
-                }
+            val (headline, body, ring) = when (kind) {
+                AlarmKind.PRE_START -> Triple("Starting in 5 minutes", title, false)
+                AlarmKind.START -> Triple("Time to start", title, true)
+                AlarmKind.PRE_END -> Triple("Ending in 5 minutes", title, false)
+                AlarmKind.END -> Triple("Time is up", title, true)
+            }
+
+            launch(Dispatchers.Main) {
+                showNotification(context, taskId, kind, headline, body, ring)
+            }
+
+            if (task.frequency != TaskFrequency.ONCE && (kind == AlarmKind.START || kind == AlarmKind.END)) {
+                AlarmScheduler(context).scheduleTaskAlarms(task)
             }
         }
     }
 
-    private fun showNotification(context: Context, taskId: Int, taskTitle: String) {
+    private fun showNotification(
+        context: Context,
+        taskId: Int,
+        kind: AlarmKind,
+        headline: String,
+        body: String,
+        ring: Boolean
+    ) {
         val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        val channelId = "task_alarm_channel"
-        
-        if (notificationManager.getNotificationChannel(channelId) == null) {
-            val channel = NotificationChannel(channelId, "Task Alarms", NotificationManager.IMPORTANCE_HIGH).apply {
-                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-                enableVibration(true)
+        val channelId = if (ring) CHANNEL_ALARM else CHANNEL_PRE
+        ensureChannels(notificationManager)
+
+        if (ring) {
+            try {
+                context.startForegroundService(Intent(context, AlarmService::class.java))
+            } catch (_: Exception) {
             }
-            notificationManager.createNotificationChannel(channel)
         }
 
-        val serviceIntent = Intent(context, AlarmService::class.java)
-        context.startForegroundService(serviceIntent)
-
-        val stopIntent = Intent(context, AlarmService::class.java).apply {
-            action = "STOP_ALARM"
+        val openIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra(AlarmService.EXTRA_STOP_ALARM, true)
         }
-        val stopPendingIntent = PendingIntent.getService(
-            context, taskId + 1000, stopIntent,
+        val contentPending = PendingIntent.getActivity(
+            context,
+            taskId,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val stopPending = PendingIntent.getActivity(
+            context,
+            taskId + 50000,
+            openIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val fullScreenIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
-        val pendingIntent = PendingIntent.getActivity(
-            context, taskId, fullScreenIntent, 
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        val notification = NotificationCompat.Builder(context, channelId)
-            .setContentTitle("Task Alert")
-            .setContentText("Time for: $taskTitle")
+        val builder = NotificationCompat.Builder(context, channelId)
+            .setContentTitle(headline)
+            .setContentText(body)
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setCategory(NotificationCompat.CATEGORY_ALARM)
-            .setFullScreenIntent(pendingIntent, true)
-            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Stop", stopPendingIntent)
+            .setCategory(if (ring) NotificationCompat.CATEGORY_ALARM else NotificationCompat.CATEGORY_REMINDER)
+            .setContentIntent(contentPending)
             .setAutoCancel(true)
-            .setOngoing(true)
-            .build()
-            
-        notificationManager.notify(taskId, notification)
+            .setDefaults(NotificationCompat.DEFAULT_ALL)
+
+        if (ring) {
+            builder.setFullScreenIntent(contentPending, true)
+                .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Stop", stopPending)
+                .setOngoing(true)
+        }
+
+        notificationManager.notify(AlarmScheduler.requestCode(taskId, kind), builder.build())
+    }
+
+    companion object {
+        const val CHANNEL_ALARM = "task_alarm_channel"
+        const val CHANNEL_PRE = "task_prenotify_channel"
+
+        fun ensureChannels(manager: NotificationManager) {
+            if (manager.getNotificationChannel(CHANNEL_ALARM) == null) {
+                manager.createNotificationChannel(
+                    NotificationChannel(CHANNEL_ALARM, "Task alarms", NotificationManager.IMPORTANCE_HIGH).apply {
+                        lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                        enableVibration(true)
+                    }
+                )
+            }
+            if (manager.getNotificationChannel(CHANNEL_PRE) == null) {
+                manager.createNotificationChannel(
+                    NotificationChannel(CHANNEL_PRE, "Task reminders", NotificationManager.IMPORTANCE_HIGH).apply {
+                        enableVibration(true)
+                    }
+                )
+            }
+        }
     }
 }

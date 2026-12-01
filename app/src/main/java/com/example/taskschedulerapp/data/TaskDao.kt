@@ -47,6 +47,9 @@ interface TaskDao {
     @Query("SELECT * FROM dsa_patterns WHERE userEmail = :email")
     fun getAllDsaPatterns(email: String): Flow<List<DsaPattern>>
 
+    @Query("SELECT * FROM dsa_patterns WHERE userEmail = :email")
+    suspend fun getAllDsaPatternsSync(email: String): List<DsaPattern>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertDsaPattern(pattern: DsaPattern)
 
@@ -58,4 +61,10 @@ interface TaskDao {
 
     @Query("DELETE FROM dsa_patterns WHERE userEmail = :email")
     suspend fun deleteAllDsaPatterns(email: String)
+
+    @Delete
+    suspend fun deleteDsaPattern(pattern: DsaPattern)
+
+    @Query("DELETE FROM daily_questions WHERE firebaseId = :firebaseId")
+    suspend fun deleteQuestionByFirebaseId(firebaseId: String)
 }

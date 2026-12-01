@@ -1,5 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-
-    <style name="Theme.TaskSchedulerApp" parent="android:Theme.Material.Light.NoActionBar" />
+    <style name="Theme.TaskSchedulerApp" parent="Theme.AppCompat.Light.NoActionBar">
+        <item name="android:statusBarColor">#FFFF6C37</item>
+        <item name="android:navigationBarColor">#FFFFFFFF</item>
+        <item name="android:windowBackground">#FFFFFFFF</item>
+        <item name="android:windowDisablePreview">false</item>
+        <item name="android:windowIsTranslucent">false</item>
+    </style>
 </resources>

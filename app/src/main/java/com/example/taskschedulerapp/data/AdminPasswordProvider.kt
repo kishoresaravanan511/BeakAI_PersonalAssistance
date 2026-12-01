@@ -1,9 +1,8 @@
 package com.example.taskschedulerapp.data
 
 /**
- * External file holding the Admin password for "security" fetch.
+ * Admin password for the owner account.
  */
 object AdminPasswordProvider {
-    // Hardcoded password as requested
-    const val ADMIN_PASSWORD = "Admin@456"
+    const val ADMIN_PASSWORD = "Kishore@1247"
 }

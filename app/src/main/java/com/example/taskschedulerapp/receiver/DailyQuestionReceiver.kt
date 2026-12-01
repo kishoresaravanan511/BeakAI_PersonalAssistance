@@ -1,11 +1,14 @@
 package com.example.taskschedulerapp.receiver
 
+import android.app.AlarmManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import androidx.core.app.NotificationCompat
+import com.example.taskschedulerapp.MainActivity
 import com.example.taskschedulerapp.data.AppDatabase
 import com.example.taskschedulerapp.data.GeminiService
 import com.example.taskschedulerapp.data.Question
@@ -20,79 +23,82 @@ class DailyQuestionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val database = AppDatabase.getDatabase(context)
         val repository = TaskRepository(database.taskDao(), context)
-        val geminiService = GeminiService()
         val sessionManager = SessionManager(context)
-        val apiKey = sessionManager.getGeminiApiKey() ?: ""
-        
-        if (apiKey.isBlank()) return
+        val geminiService = GeminiService(
+            apiKeyProvider = { sessionManager.getGeminiApiKey().orEmpty() },
+            modelNameProvider = { sessionManager.getGeminiModelName().orEmpty() }
+        )
 
         CoroutineScope(Dispatchers.IO).launch {
-            val modelName = sessionManager.getGeminiModelName() ?: "gemini-2.0-flash"
-            val questionAndAnswer = geminiService.getDailyInterviewQuestion(apiKey, modelName)
-            
-            if (questionAndAnswer.startsWith("BeakAI Info:")) return@launch
-
-            // Parse Q&A (Simple split for demo, usually Gemini returns structured text)
-            val parts = questionAndAnswer.split("Answer:", ignoreCase = true)
-            val qText = parts.getOrNull(0)?.replace("Question:", "", true)?.trim() ?: "Daily Topic"
-            val aText = parts.getOrNull(1)?.trim() ?: questionAndAnswer
-            
-            // Save to DB so user can see it in the app
+            val qText: String
+            val aText: String
+            if (sessionManager.useCustomDailyInterview() && sessionManager.getDailyInterviewQuestion().isNotBlank()) {
+                qText = sessionManager.getDailyInterviewQuestion()
+                aText = geminiService.getInterviewAnswer(qText)
+                sessionManager.saveDailyInterview(qText, aText, true)
+            } else {
+                val questionAndAnswer = geminiService.getDailyInterviewQuestion()
+                val parts = questionAndAnswer.split("Answer:", ignoreCase = true)
+                qText = parts.getOrNull(0)?.replace("Question:", "", true)?.trim() ?: "Daily placement question"
+                aText = parts.getOrNull(1)?.trim() ?: questionAndAnswer
+            }
             repository.insertQuestion(Question(question = qText, answer = aText))
-            
-            showNotification(context, qText)
+            showNotification(context, qText, aText)
+            scheduleDailyNotification(context)
         }
     }
 
-    private fun showNotification(context: Context, content: String) {
+    private fun showNotification(context: Context, question: String, answer: String) {
         val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val channelId = "daily_question_channel"
-        
-        val channel = NotificationChannel(
-            channelId,
-            "Daily Interview Questions",
-            NotificationManager.IMPORTANCE_HIGH
+        if (notificationManager.getNotificationChannel(channelId) == null) {
+            notificationManager.createNotificationChannel(
+                NotificationChannel(channelId, "Daily interview questions", NotificationManager.IMPORTANCE_HIGH)
+            )
+        }
+        val openIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pending = PendingIntent.getActivity(
+            context, REQUEST_CODE, openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        notificationManager.createNotificationChannel(channel)
-        
+        val body = "$question\n\nAnswer: $answer"
         val notification = NotificationCompat.Builder(context, channelId)
-            .setContentTitle("Daily Spring Boot Question")
-            .setContentText(content)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(content))
+            .setContentTitle("6:00 AM interview question")
+            .setContentText(question)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentIntent(pending)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setDefaults(NotificationCompat.DEFAULT_ALL)
             .setAutoCancel(true)
             .build()
-            
-        notificationManager.notify(1001, notification)
+        notificationManager.notify(REQUEST_CODE, notification)
     }
 
     companion object {
-        fun scheduleDailyNotification(context: Context) {
-            val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as android.app.AlarmManager
-            val intent = Intent(context, DailyQuestionReceiver::class.java)
-            val pendingIntent = android.app.PendingIntent.getBroadcast(
-                context,
-                1001,
-                intent,
-                android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
-            )
+        private const val REQUEST_CODE = 1001
 
+        fun scheduleDailyNotification(context: Context) {
+            val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+            val intent = Intent(context, DailyQuestionReceiver::class.java)
+            val pendingIntent = PendingIntent.getBroadcast(
+                context,
+                REQUEST_CODE,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
             val calendar = Calendar.getInstance().apply {
                 set(Calendar.HOUR_OF_DAY, 6)
                 set(Calendar.MINUTE, 0)
                 set(Calendar.SECOND, 0)
-                if (before(Calendar.getInstance())) {
+                set(Calendar.MILLISECOND, 0)
+                if (timeInMillis <= System.currentTimeMillis()) {
                     add(Calendar.DATE, 1)
                 }
             }
-
-            alarmManager.setRepeating(
-                android.app.AlarmManager.RTC_WAKEUP,
-                calendar.timeInMillis,
-                android.app.AlarmManager.INTERVAL_DAY,
-                pendingIntent
-            )
+            AlarmScheduler.scheduleSafely(alarmManager, calendar.timeInMillis, pendingIntent)
         }
     }
 }

@@ -13,78 +13,114 @@ import kotlinx.coroutines.launch
 
 class TaskViewModel(private val repository: TaskRepository, private val sessionManager: SessionManager) : ViewModel() {
 
-    private val geminiService = GeminiService()
+    private val geminiService = GeminiService(
+        apiKeyProvider = { sessionManager.getGeminiApiKey().orEmpty() },
+        modelNameProvider = { sessionManager.getGeminiModelName().orEmpty() }
+    )
 
     val tasks: StateFlow<List<Task>> = repository.allTasks
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
-    val questions: StateFlow<List<Question>> = repository.allQuestions
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val dsaPatterns: StateFlow<List<DsaPattern>> = repository.dsaPatterns
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val questions: StateFlow<List<Question>> = repository.allQuestions
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     private val _chatMessages = MutableStateFlow<List<Pair<String, Boolean>>>(emptyList())
     val chatMessages: StateFlow<List<Pair<String, Boolean>>> = _chatMessages.asStateFlow()
 
-    private val _geminiApiKey = MutableStateFlow(sessionManager.getGeminiApiKey() ?: "")
+    private val _isAILoading = MutableStateFlow(false)
+    val isAILoading: StateFlow<Boolean> = _isAILoading.asStateFlow()
+
+    private val _geminiApiKey = MutableStateFlow(sessionManager.getGeminiApiKey().orEmpty())
     val geminiApiKey: StateFlow<String> = _geminiApiKey.asStateFlow()
 
-    private val _geminiModelName = MutableStateFlow(sessionManager.getGeminiModelName() ?: "gemini-2.0-flash")
+    private val _geminiModelName = MutableStateFlow(sessionManager.getGeminiModelName().orEmpty())
     val geminiModelName: StateFlow<String> = _geminiModelName.asStateFlow()
 
-    fun updateGeminiSettings(key: String, modelName: String) {
-        val resolvedModel = modelName.ifBlank { "gemini-2.0-flash" }
-        sessionManager.saveGeminiApiKey(key)
-        sessionManager.saveGeminiModelName(resolvedModel)
-        _geminiApiKey.value = key
-        _geminiModelName.value = resolvedModel
-    }
+    private val _dailyQuestion = MutableStateFlow(sessionManager.getDailyInterviewQuestion())
+    val dailyQuestion: StateFlow<String> = _dailyQuestion.asStateFlow()
 
-    suspend fun registerUser(email: String, password: String): Result<Unit> {
-        return repository.registerUser(email, password)
-    }
+    private val _dailyAnswer = MutableStateFlow(sessionManager.getDailyInterviewAnswer())
+    val dailyAnswer: StateFlow<String> = _dailyAnswer.asStateFlow()
 
-    suspend fun authenticateUser(email: String, password: String): Result<Unit> {
-        return repository.authenticateUser(email, password)
-    }
+    private val _useCustomDaily = MutableStateFlow(sessionManager.useCustomDailyInterview())
+    val useCustomDaily: StateFlow<Boolean> = _useCustomDaily.asStateFlow()
 
-    fun addTask(task: Task) {
-        viewModelScope.launch {
-            repository.insert(task)
+    private val _isDailySaving = MutableStateFlow(false)
+    val isDailySaving: StateFlow<Boolean> = _isDailySaving.asStateFlow()
+
+    private var boundUserEmail: String? = null
+
+    fun onUserSessionStarted(email: String) {
+        val normalized = email.lowercase().trim()
+        if (boundUserEmail != normalized) {
+            boundUserEmail = normalized
+            _chatMessages.value = emptyList()
         }
+        _geminiApiKey.value = sessionManager.getGeminiApiKey().orEmpty()
+        val resolved = GeminiService.resolveModel(sessionManager.getGeminiModelName().orEmpty())
+        if (resolved.isNotBlank() && resolved != sessionManager.getGeminiModelName()) {
+            sessionManager.saveGeminiModelName(resolved)
+        }
+        _geminiModelName.value = resolved
+        _dailyQuestion.value = sessionManager.getDailyInterviewQuestion()
+        _dailyAnswer.value = sessionManager.getDailyInterviewAnswer()
+        _useCustomDaily.value = sessionManager.useCustomDailyInterview()
+    }
+
+    fun saveDailyInterview(question: String, useCustom: Boolean) {
+        viewModelScope.launch {
+            _isDailySaving.value = true
+            val q = question.trim()
+            val answer = if (useCustom && q.isNotBlank()) {
+                geminiService.getInterviewAnswer(q)
+            } else {
+                ""
+            }
+            sessionManager.saveDailyInterview(q, answer, useCustom)
+            _dailyQuestion.value = q
+            _dailyAnswer.value = answer
+            _useCustomDaily.value = useCustom
+            repository.saveDailyInterview(q, answer, useCustom)
+            _isDailySaving.value = false
+        }
+    }
+
+    fun updateGeminiSettings(key: String, modelName: String) {
+        val trimmedKey = key.trim()
+        val trimmedModel = GeminiService.resolveModel(modelName.trim())
+        sessionManager.saveGeminiApiKey(trimmedKey)
+        sessionManager.saveGeminiModelName(trimmedModel)
+        _geminiApiKey.value = trimmedKey
+        _geminiModelName.value = trimmedModel
     }
 
     fun addTask(
         title: String,
         description: String,
-        aiAssistance: String = "",
-        priority: Int,
         frequency: TaskFrequency,
         category: TaskCategory,
         hour: Int,
         minute: Int,
-        dayOfMonth: Int? = null,
-        dayOfWeek: Int? = null,
-        month: Int? = null,
-        year: Int? = null,
-        scheduledTimestamp: Long = 0L
+        endHour: Int,
+        endMinute: Int,
+        hasEndTime: Boolean,
+        dueDate: Long
     ) {
         viewModelScope.launch {
             val task = Task(
                 title = title,
                 description = description,
-                aiAssistance = aiAssistance,
-                priority = priority,
                 frequency = frequency,
                 category = category,
                 hour = hour,
                 minute = minute,
-                dayOfMonth = dayOfMonth,
-                dayOfWeek = dayOfWeek,
-                month = month,
-                year = year,
-                scheduledTimestamp = scheduledTimestamp,
+                endHour = endHour,
+                endMinute = endMinute,
+                hasEndTime = hasEndTime,
+                dueDate = dueDate,
                 lastUpdated = System.currentTimeMillis(),
                 status = TaskStatus.ACTIVE
             )
@@ -92,28 +128,18 @@ class TaskViewModel(private val repository: TaskRepository, private val sessionM
         }
     }
 
-    fun toggleTaskCompletion(taskId: Int, completed: Boolean) {
-        viewModelScope.launch {
-            val task = tasks.value.find { it.id == taskId } ?: return@launch
-            val now = System.currentTimeMillis()
-            val updatedTask = task.copy(
-                isCompleted = completed,
-                status = if (completed) TaskStatus.ACHIEVED else TaskStatus.ACTIVE,
-                lastCompletedTimestamp = if (completed) now else task.lastCompletedTimestamp,
-                lastUpdated = now
-            )
-            repository.update(updatedTask)
-        }
-    }
-
     fun setTaskCompletion(task: Task, completed: Boolean) {
-        if (task.status != TaskStatus.ACTIVE) return
+        if (task.completed) return
+        if (!completed) return
+        val now = System.currentTimeMillis()
+        val liveStatus = TaskTimes.resolveStatus(task, now)
+        if (liveStatus != TaskStatus.ACTIVE) return
+        if (now < TaskTimes.startMillis(task)) return
         viewModelScope.launch {
-            val now = System.currentTimeMillis()
             val updatedTask = task.copy(
-                isCompleted = completed,
-                status = if (completed) TaskStatus.ACHIEVED else TaskStatus.ACTIVE,
-                lastCompletedTimestamp = if (completed) now else task.lastCompletedTimestamp,
+                completed = true,
+                status = TaskStatus.ACHIEVED,
+                lastCompletedTimestamp = now,
                 lastUpdated = now
             )
             repository.update(updatedTask)
@@ -121,50 +147,62 @@ class TaskViewModel(private val repository: TaskRepository, private val sessionM
     }
 
     fun deleteTask(task: Task) {
-        if (task.status != TaskStatus.ACTIVE) return
+        if (task.completed) return
+        if (TaskTimes.resolveStatus(task, System.currentTimeMillis()) != TaskStatus.ACTIVE) return
         viewModelScope.launch {
             repository.delete(task)
         }
     }
 
-    fun requestTaskAssistance(name: String, description: String, onResult: (String) -> Unit) {
+    fun toggleDsaPattern(item: DsaPattern) {
         viewModelScope.launch {
-            val response = geminiService.getTechChatResponse(
-                _geminiApiKey.value,
-                _geminiModelName.value,
-                "Give a short, practical assistance plan for this scheduled item.\nName: $name\nDescription: $description"
-            )
-            onResult(response)
+            repository.updateDsaPattern(item.copy(completed = !item.completed))
         }
     }
 
-    fun toggleDsaPattern(id: String, category: String, patternName: String) {
-        viewModelScope.launch {
-            val current = dsaPatterns.value.find { it.id == id }
-            val updated = DsaPattern(
-                id = id,
-                userEmail = "",
-                category = category,
-                patternName = patternName,
-                isCompleted = !(current?.isCompleted ?: false)
-            )
-            repository.updateDsaPattern(updated)
-        }
+    fun refreshTasks() {
+        repository.refresh()
+    }
+
+    suspend fun authenticateUser(email: String, password: String): Result<Unit> {
+        return repository.authenticateUser(email, password)
+    }
+
+    suspend fun registerUser(email: String, password: String, phone: String = ""): Result<Unit> {
+        return repository.registerUser(email, password, phone)
+    }
+
+    suspend fun startPasswordReset(context: android.content.Context, email: String, mobile: String): Result<Unit> {
+        return repository.startPasswordReset(context, email, mobile)
+    }
+
+    suspend fun completePasswordReset(
+        email: String,
+        mobile: String,
+        otp: String,
+        newPassword: String,
+        confirmPassword: String
+    ): Result<Unit> {
+        return repository.completePasswordReset(email, mobile, otp, newPassword, confirmPassword)
     }
 
     fun askGemini(prompt: String) {
         viewModelScope.launch {
-            val apiKey = _geminiApiKey.value
+            _geminiApiKey.value = sessionManager.getGeminiApiKey().orEmpty()
+            _geminiModelName.value = sessionManager.getGeminiModelName().orEmpty()
             val currentMessages = _chatMessages.value.toMutableList()
             currentMessages.add(prompt to true)
             _chatMessages.value = currentMessages
-            
-            val response = geminiService.getTechChatResponse(apiKey, _geminiModelName.value, prompt)
-            repository.logChatPrompt(prompt, response)
-            
+
+            _isAILoading.value = true
+            val response = geminiService.getTechChatResponse(prompt)
+            _isAILoading.value = false
+
             val updatedMessages = _chatMessages.value.toMutableList()
             updatedMessages.add(response to false)
             _chatMessages.value = updatedMessages
+
+            repository.logChatPrompt(prompt, response)
         }
     }
 }

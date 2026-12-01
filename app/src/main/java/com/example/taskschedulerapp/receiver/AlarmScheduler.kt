@@ -4,101 +4,102 @@ import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 import android.util.Log
 import com.example.taskschedulerapp.data.Task
-import com.example.taskschedulerapp.data.TaskFrequency
-import java.util.*
+import com.example.taskschedulerapp.data.TaskTimes
+
+enum class AlarmKind {
+    PRE_START, START, PRE_END, END
+}
 
 class AlarmScheduler(private val context: Context) {
     private val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
 
     fun scheduleAlarm(task: Task): Long {
-        // Only skip scheduling for completed one-time tasks.
-        if (task.frequency == TaskFrequency.ONCE && task.isCompleted) return 0L
+        scheduleTaskAlarms(task)
+        return TaskTimes.nextOccurrence(task, task.hour, task.minute) ?: 0L
+    }
 
-        val now = Calendar.getInstance()
-        val calendar = Calendar.getInstance().apply {
-            // Source of truth for time components
-            set(Calendar.HOUR_OF_DAY, task.hour)
-            set(Calendar.MINUTE, task.minute)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
+    fun scheduleTaskAlarms(task: Task) {
+        cancelTaskAlarms(task)
+        if (task.completed) return
 
-            // Start date components
-            task.year?.let { set(Calendar.YEAR, it) }
-            task.month?.let { set(Calendar.MONTH, it) }
-            task.dayOfMonth?.let { set(Calendar.DAY_OF_MONTH, it) }
+        val start = TaskTimes.nextOccurrence(task, task.hour, task.minute) ?: return
+        scheduleAt(task, AlarmKind.START, start)
 
-            if (task.frequency == TaskFrequency.WEEKLY) {
-                task.dayOfWeek?.let { set(Calendar.DAY_OF_WEEK, it) }
-            }
+        val preStart = start - TaskTimes.PRE_NOTIFY_MS
+        if (preStart > System.currentTimeMillis()) {
+            scheduleAt(task, AlarmKind.PRE_START, preStart)
         }
 
-        // For repeating tasks, if the time is in the past, find the next occurrence in the future
-        if (calendar.before(now)) {
-            if (task.frequency == TaskFrequency.ONCE) {
-                Log.d("AlarmScheduler", "Skipping past ONCE task: ${task.title}")
-                return 0L
-            } else {
-                // Find next valid occurrence
-                while (calendar.before(now)) {
-                    when (task.frequency) {
-                        TaskFrequency.DAILY -> calendar.add(Calendar.DATE, 1)
-                        TaskFrequency.WEEKLY -> calendar.add(Calendar.WEEK_OF_YEAR, 1)
-                        TaskFrequency.MONTHLY -> calendar.add(Calendar.MONTH, 1)
-                        else -> break
-                    }
-                }
+        val needsEnd = task.hasEndTime && task.category != com.example.taskschedulerapp.data.TaskCategory.MEETING
+        if (needsEnd) {
+            var end = TaskTimes.nextOccurrence(task, task.endHour, task.endMinute) ?: return
+            if (end <= start) end += 24 * 60 * 60 * 1000L
+            scheduleAt(task, AlarmKind.END, end)
+            val preEnd = end - TaskTimes.PRE_NOTIFY_MS
+            if (preEnd > System.currentTimeMillis() && preEnd > start) {
+                scheduleAt(task, AlarmKind.PRE_END, preEnd)
             }
         }
-
-        val intent = Intent(context, AlarmReceiver::class.java).apply {
-            putExtra("TASK_TITLE", task.title)
-            putExtra("TASK_ID", task.id)
-            putExtra("USER_EMAIL", task.userEmail)
-        }
-        
-        val pendingIntent = PendingIntent.getBroadcast(
-            context,
-            task.id,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                if (alarmManager.canScheduleExactAlarms()) {
-                    val alarmClockInfo = AlarmManager.AlarmClockInfo(calendar.timeInMillis, pendingIntent)
-                    alarmManager.setAlarmClock(alarmClockInfo, pendingIntent)
-                    Log.d("AlarmScheduler", "Scheduled Accurate Alarm for ${task.title} at ${calendar.time}")
-                } else {
-                    alarmManager.set(AlarmManager.RTC_WAKEUP, calendar.timeInMillis, pendingIntent)
-                    Log.d("AlarmScheduler", "Scheduled Inexact Alarm for ${task.title} at ${calendar.time}")
-                }
-            } else {
-                val alarmClockInfo = AlarmManager.AlarmClockInfo(calendar.timeInMillis, pendingIntent)
-                alarmManager.setAlarmClock(alarmClockInfo, pendingIntent)
-            }
-        } catch (e: Exception) {
-            try {
-                alarmManager.set(AlarmManager.RTC_WAKEUP, calendar.timeInMillis, pendingIntent)
-            } catch (e2: Exception) {
-                Log.e("AlarmScheduler", "Failed to schedule alarm: ${e2.message}")
-            }
-        }
-        return calendar.timeInMillis
     }
 
     fun cancelAlarm(task: Task) {
-        val intent = Intent(context, AlarmReceiver::class.java)
-        val pendingIntent = PendingIntent.getBroadcast(
+        cancelTaskAlarms(task)
+    }
+
+    fun cancelTaskAlarms(task: Task) {
+        AlarmKind.entries.forEach { kind ->
+            val pending = pendingIntent(task, kind) ?: return@forEach
+            alarmManager.cancel(pending)
+            pending.cancel()
+        }
+    }
+
+    private fun scheduleAt(task: Task, kind: AlarmKind, timeMillis: Long) {
+        if (timeMillis <= System.currentTimeMillis()) return
+        val pending = pendingIntent(task, kind) ?: return
+        scheduleSafely(alarmManager, timeMillis, pending)
+        Log.d("AlarmScheduler", "${kind.name} for ${task.title} at $timeMillis")
+    }
+
+    private fun pendingIntent(task: Task, kind: AlarmKind): PendingIntent? {
+        val intent = Intent(context, AlarmReceiver::class.java).apply {
+            putExtra(EXTRA_TASK_ID, task.id)
+            putExtra(EXTRA_TASK_TITLE, task.title)
+            putExtra(EXTRA_ALARM_KIND, kind.name)
+            putExtra(EXTRA_HAS_END, task.hasEndTime)
+        }
+        return PendingIntent.getBroadcast(
             context,
-            task.id,
+            requestCode(task.id, kind),
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        alarmManager.cancel(pendingIntent)
-        Log.d("AlarmScheduler", "Cancelled Alarm for ${task.title}")
+    }
+
+    companion object {
+        const val EXTRA_TASK_ID = "TASK_ID"
+        const val EXTRA_TASK_TITLE = "TASK_TITLE"
+        const val EXTRA_ALARM_KIND = "ALARM_KIND"
+        const val EXTRA_HAS_END = "HAS_END"
+
+        fun requestCode(taskId: Int, kind: AlarmKind): Int = taskId * 10 + kind.ordinal + 1
+
+        fun scheduleSafely(alarmManager: AlarmManager, timeMillis: Long, pending: PendingIntent) {
+            val attempts = listOf(
+                { alarmManager.setAlarmClock(AlarmManager.AlarmClockInfo(timeMillis, pending), pending) },
+                { alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, timeMillis, pending) },
+                { alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, timeMillis, pending) },
+                { alarmManager.set(AlarmManager.RTC_WAKEUP, timeMillis, pending) }
+            )
+            for (attempt in attempts) {
+                try {
+                    attempt()
+                    return
+                } catch (_: Exception) {
+                }
+            }
+        }
     }
 }
