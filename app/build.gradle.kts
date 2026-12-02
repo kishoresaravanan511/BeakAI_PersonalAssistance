@@ -14,8 +14,8 @@ android {
         applicationId = "com.example.taskschedulerapp"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.0.1"
+        versionCode = 3
+        versionName = "1.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
@@ -42,7 +42,8 @@ android {
             isDebuggable = true
         }
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             isDebuggable = false
             signingConfig = signingConfigs.getByName("installable")
             proguardFiles(
@@ -87,7 +88,6 @@ dependencies {
 
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.database)
-    implementation(libs.firebase.analytics)
     implementation(libs.firebase.auth)
     
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.11.0")

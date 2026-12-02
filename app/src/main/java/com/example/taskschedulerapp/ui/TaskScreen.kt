@@ -16,6 +16,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -43,7 +44,8 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
-private enum class HomePane { PLANNER, DSA, SYSTEM_DESIGN, CHAT }
+private enum class HomePane { HOME, PLANNER, DSA, SYSTEM_DESIGN, CHAT }
+private enum class DailyHubMode { MENU, SET, VIEW }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -64,7 +66,7 @@ fun TaskScreen(
     val scope = rememberCoroutineScope()
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
 
-    var pane by remember { mutableStateOf(HomePane.PLANNER) }
+    var pane by remember { mutableStateOf(HomePane.HOME) }
     var selectedCategory by remember { mutableStateOf(TaskCategory.TASK) }
     var selectedFrequency by remember { mutableStateOf(TaskFrequency.ONCE) }
     var showDialog by remember { mutableStateOf(false) }
@@ -73,7 +75,7 @@ fun TaskScreen(
     var showExitConfirm by remember { mutableStateOf(false) }
     var taskToDelete by remember { mutableStateOf<Task?>(null) }
     var taskToComplete by remember { mutableStateOf<Task?>(null) }
-    var showDailyEditor by remember { mutableStateOf(false) }
+    var dailyHubMode by remember { mutableStateOf<DailyHubMode?>(null) }
 
     val bg = if (isDarkTheme) PureBlack else Color.White
     val dateFormatter = remember { SimpleDateFormat("EEE, dd MMM yyyy", Locale.getDefault()) }
@@ -93,7 +95,7 @@ fun TaskScreen(
     BackHandler(enabled = backArmed) {
         when {
             drawerState.isOpen -> scope.launch { drawerState.close() }
-            pane != HomePane.PLANNER -> pane = HomePane.PLANNER
+            pane != HomePane.HOME -> pane = HomePane.HOME
             else -> showExitConfirm = true
         }
     }
@@ -149,7 +151,7 @@ fun TaskScreen(
                         scope.launch { drawerState.close() }
                     }
                     DrawerItem("Daily interview question", Icons.Default.Quiz, false) {
-                        showDailyEditor = true
+                        dailyHubMode = DailyHubMode.MENU
                         scope.launch { drawerState.close() }
                     }
                     Spacer(Modifier.height(20.dp))
@@ -193,6 +195,7 @@ fun TaskScreen(
                     title = {
                         Text(
                             when (pane) {
+                                HomePane.HOME -> "Home"
                                 HomePane.CHAT -> "BeakAI Chat"
                                 HomePane.DSA -> "DSA cheatsheet"
                                 HomePane.SYSTEM_DESIGN -> "System design"
@@ -222,9 +225,20 @@ fun TaskScreen(
             bottomBar = {
                 if (pane != HomePane.CHAT) {
                     NavigationBar(containerColor = bg, contentColor = PostmanOrange) {
+                        NavigationBarItem(
+                            selected = pane == HomePane.HOME,
+                            onClick = { pane = HomePane.HOME },
+                            icon = { Icon(Icons.Default.Home, "Home") },
+                            label = { Text("Home") },
+                            colors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = PostmanOrange,
+                                selectedTextColor = PostmanOrange,
+                                indicatorColor = PostmanOrange.copy(alpha = 0.15f)
+                            )
+                        )
                         listOf(
                             TaskCategory.TASK to "Tasks" to Icons.Default.TaskAlt,
-                            TaskCategory.STUDY to "Study" to Icons.Default.MenuBook,
+                            TaskCategory.STUDY to "Study" to Icons.AutoMirrored.Filled.MenuBook,
                             TaskCategory.MEETING to "Meeting" to Icons.Default.Groups
                         ).forEach { (pair, icon) ->
                             val (category, label) = pair
@@ -249,7 +263,10 @@ fun TaskScreen(
         ) { padding ->
             Box(Modifier.padding(padding).fillMaxSize()) {
                 when (pane) {
-                    HomePane.CHAT -> ChatView(viewModel, chatMessages, isAILoading, isDarkTheme, questions) { showDailyEditor = true }
+                    HomePane.HOME -> HomeResumeScreen(isDarkTheme = isDarkTheme)
+                    HomePane.CHAT -> ChatView(viewModel, chatMessages, isAILoading, isDarkTheme, questions) {
+                        dailyHubMode = DailyHubMode.MENU
+                    }
                     HomePane.DSA -> LearningListView(
                         title = "Linear & non-linear DSA",
                         items = dsaPatterns.filter { it.category != "System Design" },
@@ -415,13 +432,122 @@ fun TaskScreen(
         )
     }
 
-    if (showDailyEditor) {
-        DailyInterviewDialog(
+    if (dailyHubMode != null) {
+        DailyInterviewHub(
+            mode = dailyHubMode!!,
             viewModel = viewModel,
             isDarkTheme = isDarkTheme,
-            onDismiss = { showDailyEditor = false }
+            onMode = { dailyHubMode = it },
+            onDismiss = { dailyHubMode = null }
         )
     }
+}
+
+@Composable
+private fun DailyInterviewHub(
+    mode: DailyHubMode,
+    viewModel: TaskViewModel,
+    isDarkTheme: Boolean,
+    onMode: (DailyHubMode) -> Unit,
+    onDismiss: () -> Unit
+) {
+    when (mode) {
+        DailyHubMode.MENU -> AlertDialog(
+            onDismissRequest = onDismiss,
+            containerColor = if (isDarkTheme) DarkGrey else Color.White,
+            title = { Text("Daily interview question", color = PostmanOrange, fontWeight = FontWeight.Bold) },
+            text = {
+                Column {
+                    Text(
+                        "Set a question yourself, or view today's BeakAI question and answer.",
+                        color = Color.Gray,
+                        fontSize = 13.sp
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Button(
+                        onClick = { onMode(DailyHubMode.SET) },
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(containerColor = PostmanOrange)
+                    ) { Text("Set question manually") }
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = { onMode(DailyHubMode.VIEW) },
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = PostmanOrange),
+                        border = BorderStroke(1.dp, PostmanOrange)
+                    ) { Text("View today's question & answer") }
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = onDismiss) { Text("Close", color = Color.Gray) } }
+        )
+        DailyHubMode.SET -> DailyInterviewDialog(
+            viewModel = viewModel,
+            isDarkTheme = isDarkTheme,
+            onDismiss = onDismiss
+        )
+        DailyHubMode.VIEW -> TodayInterviewDialog(
+            viewModel = viewModel,
+            isDarkTheme = isDarkTheme,
+            onDismiss = onDismiss
+        )
+    }
+}
+
+@Composable
+private fun TodayInterviewDialog(
+    viewModel: TaskViewModel,
+    isDarkTheme: Boolean,
+    onDismiss: () -> Unit
+) {
+    val question by viewModel.todayQuestion.collectAsState()
+    val answer by viewModel.todayAnswer.collectAsState()
+    val loading by viewModel.todayLoading.collectAsState()
+    val showAnswer by viewModel.todayAnswerVisible.collectAsState()
+    val ink = if (isDarkTheme) Color.White else Color.Black
+
+    LaunchedEffect(Unit) {
+        viewModel.loadTodayInterview()
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = if (isDarkTheme) DarkGrey else Color.White,
+        title = { Text("Today's interview", color = PostmanOrange, fontWeight = FontWeight.Bold) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                if (loading) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(Modifier.size(18.dp), color = PostmanOrange, strokeWidth = 2.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Text("BeakAI is preparing today's question...", color = Color.Gray, fontSize = 13.sp)
+                    }
+                } else {
+                    Text("Question", color = PostmanOrange, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    Spacer(Modifier.height(6.dp))
+                    Text(question.ifBlank { "No question yet." }, color = ink, fontSize = 14.sp)
+                    Spacer(Modifier.height(14.dp))
+                    if (showAnswer) {
+                        Text("Answer · BeakAI", color = PostmanOrange, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        Spacer(Modifier.height(6.dp))
+                        Text(answer.ifBlank { "BeakAI did not return an answer." }, color = ink, fontSize = 14.sp)
+                    } else {
+                        Text("Tap View answer to reveal BeakAI's answer.", color = Color.Gray, fontSize = 12.sp)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (!loading && !showAnswer) {
+                Button(
+                    onClick = { viewModel.revealTodayAnswer() },
+                    enabled = question.isNotBlank(),
+                    colors = ButtonDefaults.buttonColors(containerColor = PostmanOrange)
+                ) { Text("VIEW ANSWER") }
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Close", color = Color.Gray) } }
+    )
 }
 
 @Composable

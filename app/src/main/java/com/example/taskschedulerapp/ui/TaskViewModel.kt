@@ -51,6 +51,18 @@ class TaskViewModel(private val repository: TaskRepository, private val sessionM
     private val _isDailySaving = MutableStateFlow(false)
     val isDailySaving: StateFlow<Boolean> = _isDailySaving.asStateFlow()
 
+    private val _todayQuestion = MutableStateFlow("")
+    val todayQuestion: StateFlow<String> = _todayQuestion.asStateFlow()
+
+    private val _todayAnswer = MutableStateFlow("")
+    val todayAnswer: StateFlow<String> = _todayAnswer.asStateFlow()
+
+    private val _todayLoading = MutableStateFlow(false)
+    val todayLoading: StateFlow<Boolean> = _todayLoading.asStateFlow()
+
+    private val _todayAnswerVisible = MutableStateFlow(false)
+    val todayAnswerVisible: StateFlow<Boolean> = _todayAnswerVisible.asStateFlow()
+
     private var boundUserEmail: String? = null
 
     fun onUserSessionStarted(email: String) {
@@ -86,6 +98,41 @@ class TaskViewModel(private val repository: TaskRepository, private val sessionM
             repository.saveDailyInterview(q, answer, useCustom)
             _isDailySaving.value = false
         }
+    }
+
+    fun loadTodayInterview() {
+        viewModelScope.launch {
+            _todayLoading.value = true
+            _todayAnswerVisible.value = false
+            val cached = sessionManager.getTodayInterviewIfCurrent()
+            if (cached != null) {
+                _todayQuestion.value = cached.first
+                _todayAnswer.value = cached.second
+                _todayLoading.value = false
+                return@launch
+            }
+            val question: String
+            val answer: String
+            if (sessionManager.useCustomDailyInterview() && sessionManager.getDailyInterviewQuestion().isNotBlank()) {
+                question = sessionManager.getDailyInterviewQuestion()
+                answer = geminiService.getInterviewAnswer(question)
+            } else {
+                val raw = geminiService.getDailyInterviewQuestion()
+                val parts = raw.split("Answer:", ignoreCase = true)
+                question = parts.getOrNull(0)?.replace("Question:", "", ignoreCase = true)?.trim()
+                    ?: "Daily placement question"
+                answer = parts.getOrNull(1)?.trim().orEmpty().ifBlank { raw }
+            }
+            sessionManager.saveTodayInterview(question, answer)
+            repository.insertQuestion(Question(question = question, answer = answer))
+            _todayQuestion.value = question
+            _todayAnswer.value = answer
+            _todayLoading.value = false
+        }
+    }
+
+    fun revealTodayAnswer() {
+        _todayAnswerVisible.value = true
     }
 
     fun updateGeminiSettings(key: String, modelName: String) {

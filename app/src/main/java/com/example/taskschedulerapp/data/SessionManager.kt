@@ -99,6 +99,26 @@ class SessionManager(context: Context) {
 
     fun useCustomDailyInterview(): Boolean = prefs.getBoolean(geminiKey(KEY_DAILY_CUSTOM), false)
 
+    fun saveTodayInterview(question: String, answer: String) {
+        val today = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+            .format(java.util.Date())
+        prefs.edit()
+            .putString(geminiKey(KEY_TODAY_DATE), today)
+            .putString(geminiKey(KEY_TODAY_Q), question.trim())
+            .putString(geminiKey(KEY_TODAY_A), answer.trim())
+            .apply()
+    }
+
+    fun getTodayInterviewIfCurrent(): Pair<String, String>? {
+        val today = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+            .format(java.util.Date())
+        if (prefs.getString(geminiKey(KEY_TODAY_DATE), "") != today) return null
+        val q = prefs.getString(geminiKey(KEY_TODAY_Q), "").orEmpty()
+        val a = prefs.getString(geminiKey(KEY_TODAY_A), "").orEmpty()
+        if (q.isBlank()) return null
+        return q to a
+    }
+
     private fun geminiKey(base: String): String {
         val email = prefs.getString(KEY_USER_EMAIL, null)?.lowercase()?.trim().orEmpty()
         return if (email.isBlank()) base else "${base}_$email"
@@ -113,5 +133,8 @@ class SessionManager(context: Context) {
         private const val KEY_DAILY_Q = "daily_interview_q"
         private const val KEY_DAILY_A = "daily_interview_a"
         private const val KEY_DAILY_CUSTOM = "daily_interview_custom"
+        private const val KEY_TODAY_DATE = "today_interview_date"
+        private const val KEY_TODAY_Q = "today_interview_q"
+        private const val KEY_TODAY_A = "today_interview_a"
     }
 }
