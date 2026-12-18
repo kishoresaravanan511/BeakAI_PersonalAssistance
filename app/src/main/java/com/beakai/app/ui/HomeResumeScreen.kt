@@ -19,6 +19,84 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.beakai.app.ui.theme.PostmanOrange
+import java.util.Calendar
+
+// Daily rotating welcome messages – one per index mod size
+private val DAILY_MESSAGES = listOf(
+    "Every expert was once a beginner who refused to quit.\n" +
+        "Show up today, ask the hard questions, and let BeakAI guide you " +
+        "through Java, Spring Boot, React, MySQL, DSA, System Design & Microservices — " +
+        "one consistent session at a time. Your dream placement is built question by question. " +
+        "Let's start right now!",
+
+    "Consistency beats intensity every single day.\n" +
+        "One hour of focused preparation now compounds into confidence on interview day. " +
+        "Pick a topic from the bottom bar, ask BeakAI your toughest question, " +
+        "and cross it off your list. Small steps, every day.",
+
+    "Your competition is preparing — so are you.\n" +
+        "The difference between a dream company and a rejection email is the depth of your prep. " +
+        "Drill DSA patterns, revise System Design trade-offs, and practise Spring Boot end-to-end. " +
+        "BeakAI is your always-on mentor.",
+
+    "Progress, not perfection.\n" +
+        "You don't need to know everything today. Master one concept at a time — " +
+        "binary search, then sliding window, then trees. " +
+        "Every checked item on your list is proof you are moving forward.",
+
+    "The best time to prepare was yesterday. The second best time is now.\n" +
+        "Open the Tasks tab, add today's study goal, and let BeakAI explain anything you're unsure about. " +
+        "Microservices, React hooks, SQL optimisation — just ask.",
+
+    "Hard work in private shows up as confidence in public.\n" +
+        "Every practice problem you solve now is one less surprise in the interview room. " +
+        "Keep your DSA checklist moving, revisit System Design fundamentals, " +
+        "and trust your preparation.",
+
+    "Your future self will thank you for the work you do today.\n" +
+        "Break your placement goal into daily tasks, track them here, " +
+        "and use BeakAI to deepen your understanding. " +
+        "One placement-ready question answered every day adds up fast.",
+
+    "Discipline is choosing what you want most over what you want now.\n" +
+        "Skip the scroll, open BeakAI, and work through one Java or Spring Boot concept you've been avoiding. " +
+        "Clarity comes from practice, not from waiting.",
+
+    "Big goals are just collections of small daily actions.\n" +
+        "Your MAANG or product-company offer starts with today's session. " +
+        "Open the Study tab, set a 90-minute block, and let BeakAI walk you through the topic step by step.",
+
+    "Champions are built in the quiet hours no one else sees.\n" +
+        "While others hesitate, you are here — consistent, curious, and committed. " +
+        "Ask BeakAI your interview question for today, review the answer, and move on to the next. " +
+        "That is what placement-readiness looks like.",
+
+    "Every concept you master is a door you can open in any interview.\n" +
+        "DSA, LLD, HLD, Microservices — none of them are magic, just patterns you learn one at a time. " +
+        "Pick one, go deep with BeakAI, and own it.",
+
+    "Momentum is the secret weapon of consistent learners.\n" +
+        "Start small today — even 30 focused minutes on a DSA pattern or a System Design concept " +
+        "keeps your momentum alive. Use BeakAI to accelerate every session.",
+
+    "The interview room rewards preparation, not luck.\n" +
+        "Every mock question you answer, every pattern you recognise, every concept you can explain clearly — " +
+        "that is preparation turning into opportunity. Keep going.",
+
+    "You are closer than you think.\n" +
+        "Placement is not a single giant leap — it is hundreds of small consistent steps. " +
+        "You have already taken one by opening BeakAI today. Take the next one right now.",
+
+    "Learning never exhausts the mind — it ignites it.\n" +
+        "Let curiosity drive today's session. Ask BeakAI anything about Java internals, " +
+        "React state management, or distributed system trade-offs. " +
+        "Every answer you understand is a skill you own for life."
+)
+
+private fun todayMessage(): String {
+    val dayOfYear = Calendar.getInstance().get(Calendar.DAY_OF_YEAR)
+    return DAILY_MESSAGES[dayOfYear % DAILY_MESSAGES.size]
+}
 
 @Composable
 fun HomeResumeScreen(
@@ -33,6 +111,9 @@ fun HomeResumeScreen(
     val uriHandler = LocalUriHandler.current
 
     var chatInput by remember { mutableStateOf("") }
+
+    // Recalculate message once per composition (changes when date changes on a live device)
+    val motivationalMessage = remember { todayMessage() }
 
     Column(
         modifier = Modifier
@@ -60,11 +141,7 @@ fun HomeResumeScreen(
         )
         Spacer(Modifier.height(10.dp))
         Text(
-            text = "Every expert was once a beginner who refused to quit.\n" +
-                "Show up today, ask the hard questions, and let BeakAI guide you " +
-                "through Java, Spring Boot, React, MySQL, DSA, System Design & Microservices — " +
-                "one consistent session at a time. Your dream placement is built question by question. " +
-                "Let's start right now!",
+            text = motivationalMessage,
             style = MaterialTheme.typography.bodySmall.copy(fontStyle = FontStyle.Italic),
             color = muted,
             textAlign = TextAlign.Center,

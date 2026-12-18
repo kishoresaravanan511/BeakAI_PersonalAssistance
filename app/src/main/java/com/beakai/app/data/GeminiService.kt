@@ -181,11 +181,52 @@ class GeminiService(
         val root = JSONObject(raw)
         val choices = root.optJSONArray("choices") ?: return ""
         if (choices.length() == 0) return ""
-        return choices.getJSONObject(0)
+        val content = choices.getJSONObject(0)
             .optJSONObject("message")
             ?.optString("content")
             .orEmpty()
             .trim()
+        return formatResponse(content)
+    }
+
+    /**
+     * Cleans up raw markdown/formatting symbols from AI responses so the text
+     * renders as clean, readable plain text in the chat bubble.
+     *
+     * Rules applied (in order):
+     *  1. Convert bold markers (**text** or __text__) → keep the inner text, strip the markers.
+     *  2. Convert inline code (`text`) → keep inner text.
+     *  3. Strip heading markers (# / ## / ### at line start) but keep the heading text.
+     *  4. Convert bullet lines starting with * or - to a clean "• " prefix.
+     *  5. Strip leftover isolated asterisks / underscores used as emphasis.
+     *  6. Collapse 3+ consecutive blank lines into a single blank line.
+     *  7. Trim leading/trailing whitespace.
+     */
+    private fun formatResponse(text: String): String {
+        if (text.isBlank()) return text
+
+        // 1. Remove bold/strong markers — **text** or __text__
+        var result = text
+            .replace(Regex("""\*\*(.+?)\*\*"""), "$1")
+            .replace(Regex("""__(.+?)__"""), "$1")
+
+        // 2. Remove inline code backtick markers — `text`
+        result = result.replace(Regex("""`([^`]+)`"""), "$1")
+
+        // 3. Remove markdown heading markers (# at start of line) but keep heading text
+        result = result.replace(Regex("""(?m)^#{1,6}\s+"""), "")
+
+        // 4. Normalise bullet lines (* item or - item → • item)
+        result = result.replace(Regex("""(?m)^[ \t]*[*\-]\s+"""), "• ")
+
+        // 5. Strip any remaining isolated * or _ (emphasis markers not caught above)
+        result = result.replace(Regex("""\*"""), "")
+        result = result.replace(Regex("""(?<!\w)_(?!\w)"""), "")
+
+        // 6. Collapse 3+ blank lines → 1 blank line
+        result = result.replace(Regex("""\n{3,}"""), "\n\n")
+
+        return result.trim()
     }
 
     private fun dailyTopic(): String {

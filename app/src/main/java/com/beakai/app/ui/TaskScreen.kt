@@ -2,7 +2,10 @@
 
 import android.app.Activity
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.*
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -46,6 +49,118 @@ import java.util.Locale
 private enum class HomePane { HOME, PLANNER, DSA, SYSTEM_DESIGN, CHAT }
 private enum class DailyHubMode { MENU, SET, VIEW }
 
+// ── DSA Checklist Data ────────────────────────────────────────────────────────
+
+private data class ChecklistTopic(
+    val id: String,
+    val heading: String,
+    val subTopics: List<String>
+)
+
+private val DSA_CHECKLIST = listOf(
+    ChecklistTopic(
+        "dsa-arrays",
+        "Arrays, Strings & Hashing",
+        listOf("Prefix Sum", "Two Pointers", "Sliding Window", "Frequency Map / Set", "Cyclic Sort", "Merge Intervals")
+    ),
+    ChecklistTopic(
+        "dsa-linkedlists",
+        "Linked Lists & In-Place Reversal",
+        listOf("Fast & Slow Pointers", "In-Place Reversal", "Dummy Node & Pointer Wiring")
+    ),
+    ChecklistTopic(
+        "dsa-stacks",
+        "Stacks, Queues & Heaps",
+        listOf("Monotonic Stack", "Expression / Parsing", "Top K Elements / Heap", "Two Heaps", "K-Way Merge")
+    ),
+    ChecklistTopic(
+        "dsa-binarysearch",
+        "Binary Search",
+        listOf("Classic / Boundary Search", "Binary Search on Answer")
+    ),
+    ChecklistTopic(
+        "dsa-trees",
+        "Trees & Graphs",
+        listOf(
+            "Tree DFS - Pre/In/Post",
+            "Tree BFS - Level Order",
+            "Trie / Prefix Tree",
+            "Graph BFS / Shortest Path",
+            "Graph DFS / Connected Components",
+            "Topological Sort / Kahn's Algorithm",
+            "Union-Find / DSU",
+            "Weighted Shortest Path"
+        )
+    ),
+    ChecklistTopic(
+        "dsa-dp",
+        "Recursion, Backtracking & Dynamic Programming",
+        listOf(
+            "Subsets / Permutations",
+            "Grid / Constraint Backtracking",
+            "1D DP",
+            "0/1 & Unbounded Knapsack",
+            "2D / Grid & String DP",
+            "LIS / Interval DP"
+        )
+    ),
+    ChecklistTopic(
+        "dsa-greedy",
+        "Greedy & Bit Manipulation",
+        listOf("Greedy Algorithms", "Bit Manipulation")
+    )
+)
+
+private val SYSTEM_DESIGN_CHECKLIST = listOf(
+    ChecklistTopic(
+        "sd-core",
+        "Core Building Blocks & Fundamentals",
+        listOf(
+            "Networking", "API Protocols", "Scaling", "Load Balancing",
+            "Consistent Hashing", "Caching Layers", "Caching Strategies",
+            "Cache Eviction & Failures", "Relational DBs", "DB Scaling",
+            "NoSQL DBs", "Blob / Object Storage", "Distributed Systems Theory",
+            "Consistency Models", "Consensus & Coordination", "Distributed Transactions",
+            "Async Processing", "Queue Reliability", "Rate Limiting Algorithms",
+            "Resilience Patterns", "Observability"
+        )
+    ),
+    ChecklistTopic(
+        "sd-hld",
+        "High-Level Design (HLD) Architectural Patterns",
+        listOf(
+            "Read-Heavy Fan-out Pattern",
+            "Write-Heavy / Ingestion Pattern",
+            "Real-Time Bidirectional Pattern",
+            "Concurrency & Locking Pattern",
+            "Geo-Spatial & Proximity Pattern",
+            "Blob & Media Processing Pattern"
+        )
+    ),
+    ChecklistTopic(
+        "sd-lld",
+        "Low-Level Design (LLD) & Machine Coding",
+        listOf(
+            "SOLID Principles", "Creational Patterns", "Structural Patterns",
+            "Behavioral Patterns", "Concurrency in Code",
+            "LLD Practice: Parking Lot", "LLD Practice: Splitwise",
+            "LLD Practice: Snake & Ladder", "LLD Practice: Elevator System",
+            "LLD Practice: Rate Limiter", "LLD Practice: LRU Cache",
+            "LLD Practice: BookMyShow", "LLD Practice: Logger Framework"
+        )
+    ),
+    ChecklistTopic(
+        "sd-framework",
+        "HLD Interview Framework",
+        listOf(
+            "Step 1: Requirements & Back-of-the-Envelope Estimations",
+            "Step 2: API Design & Data Model",
+            "Step 3: Core High-Level Architecture Diagram",
+            "Step 4: Deep Dives, Bottlenecks & Failure Modes"
+        )
+    )
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TaskScreen(
@@ -77,6 +192,12 @@ fun TaskScreen(
     var taskToDelete by remember { mutableStateOf<Task?>(null) }
     var taskToComplete by remember { mutableStateOf<Task?>(null) }
     var dailyHubMode by remember { mutableStateOf<DailyHubMode?>(null) }
+    // Checklist completion confirmation
+    var checklistTopicToComplete by remember { mutableStateOf<String?>(null) }
+
+    // Track completion state for checklist topics (persisted in memory per session)
+    val dsaCompletedTopics = remember { mutableStateMapOf<String, Boolean>() }
+    val sdCompletedTopics = remember { mutableStateMapOf<String, Boolean>() }
 
     val bg = if (isDarkTheme) PureBlack else Color.White
     val dateFormatter = remember { SimpleDateFormat("EEE, dd MMM yyyy", Locale.getDefault()) }
@@ -143,11 +264,11 @@ fun TaskScreen(
                 Column(Modifier.fillMaxSize().padding(16.dp)) {
                     Text("Menu", color = PostmanOrange, fontWeight = FontWeight.Black, fontSize = 24.sp)
                     Spacer(Modifier.height(20.dp))
-                    DrawerItem("DSA cheatsheet", Icons.Default.Code, pane == HomePane.DSA) {
+                    DrawerItem("DSA checklist", Icons.Default.Code, pane == HomePane.DSA) {
                         pane = HomePane.DSA
                         scope.launch { drawerState.close() }
                     }
-                    DrawerItem("System design concepts", Icons.Default.AccountTree, pane == HomePane.SYSTEM_DESIGN) {
+                    DrawerItem("System Design checklist", Icons.Default.AccountTree, pane == HomePane.SYSTEM_DESIGN) {
                         pane = HomePane.SYSTEM_DESIGN
                         scope.launch { drawerState.close() }
                     }
@@ -198,8 +319,8 @@ fun TaskScreen(
                             when (pane) {
                                 HomePane.HOME -> "Home"
                                 HomePane.CHAT -> "BeakAI Chat"
-                                HomePane.DSA -> "DSA cheatsheet"
-                                HomePane.SYSTEM_DESIGN -> "System design"
+                                HomePane.DSA -> "DSA Checklist"
+                                HomePane.SYSTEM_DESIGN -> "System Design Checklist"
                                 HomePane.PLANNER -> selectedCategory.name
                             },
                             fontWeight = FontWeight.Black,
@@ -281,17 +402,31 @@ fun TaskScreen(
                     HomePane.CHAT -> ChatView(viewModel, chatMessages, isAILoading, isDarkTheme, questions) {
                         dailyHubMode = DailyHubMode.MENU
                     }
-                    HomePane.DSA -> LearningListView(
-                        title = "Linear & non-linear DSA",
-                        items = dsaPatterns.filter { it.category != "System Design" },
+                    HomePane.DSA -> ChecklistView(
+                        title = "DSA (Data Structures & Algorithms)",
+                        topics = DSA_CHECKLIST,
+                        completedMap = dsaCompletedTopics,
                         isDarkTheme = isDarkTheme,
-                        onToggle = { viewModel.toggleDsaPattern(it) }
+                        onHeadingCheck = { topicId, checked ->
+                            if (checked) {
+                                checklistTopicToComplete = topicId
+                            } else {
+                                dsaCompletedTopics[topicId] = false
+                            }
+                        }
                     )
-                    HomePane.SYSTEM_DESIGN -> LearningListView(
-                        title = "System design concepts",
-                        items = dsaPatterns.filter { it.category == "System Design" },
+                    HomePane.SYSTEM_DESIGN -> ChecklistView(
+                        title = "System Design",
+                        topics = SYSTEM_DESIGN_CHECKLIST,
+                        completedMap = sdCompletedTopics,
                         isDarkTheme = isDarkTheme,
-                        onToggle = { viewModel.toggleDsaPattern(it) }
+                        onHeadingCheck = { topicId, checked ->
+                            if (checked) {
+                                checklistTopicToComplete = "sd:$topicId"
+                            } else {
+                                sdCompletedTopics[topicId] = false
+                            }
+                        }
                     )
                     HomePane.PLANNER -> {
                         Column(Modifier.fillMaxSize()) {
@@ -339,19 +474,37 @@ fun TaskScreen(
                     }
                 }
 
-                if (pane == HomePane.PLANNER) {
-                    Box(
+                // ── Floating buttons row (Add Task + ChatBot) ────────────────
+                // Shown on all panes except HOME and CHAT
+                if (pane != HomePane.HOME && pane != HomePane.CHAT) {
+                    Row(
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
-                            .padding(end = 16.dp, bottom = 16.dp)
+                            .padding(end = 16.dp, bottom = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
+                        // BeakAI chatbot FAB (always shown here)
                         FloatingActionButton(
-                            onClick = { showDialog = true },
-                            containerColor = PostmanOrange,
-                            contentColor = Color.White,
-                            shape = CircleShape
+                            onClick = { pane = HomePane.CHAT },
+                            containerColor = if (isDarkTheme) DarkGrey else Color(0xFFFFF3EE),
+                            contentColor = PostmanOrange,
+                            shape = CircleShape,
+                            modifier = Modifier.size(48.dp)
                         ) {
-                            Icon(Icons.Default.Add, "Add")
+                            Icon(Icons.Default.SmartToy, "Open BeakAI Chat", modifier = Modifier.size(22.dp))
+                        }
+
+                        // Add Task FAB — only on the Planner pane
+                        if (pane == HomePane.PLANNER) {
+                            FloatingActionButton(
+                                onClick = { showDialog = true },
+                                containerColor = PostmanOrange,
+                                contentColor = Color.White,
+                                shape = CircleShape
+                            ) {
+                                Icon(Icons.Default.Add, "Add")
+                            }
                         }
                     }
                 }
@@ -386,17 +539,123 @@ fun TaskScreen(
         )
     }
 
+    // Task completion confirmation with perfection check
     if (taskToComplete != null) {
-        ConfirmDialog(
-            title = "Mark achieved",
-            text = "Tick this as achieved? It will be struck through in green and become immutable.",
-            confirm = "CONFIRM",
-            isDarkTheme = isDarkTheme,
-            confirmColor = ActiveGreen,
-            onDismiss = { taskToComplete = null },
-            onConfirm = {
-                viewModel.setTaskCompletion(taskToComplete!!, true)
-                taskToComplete = null
+        AlertDialog(
+            onDismissRequest = { taskToComplete = null },
+            containerColor = if (isDarkTheme) DarkGrey else Color.White,
+            title = {
+                Text("Well done! 🎉", color = ActiveGreen, fontWeight = FontWeight.Bold)
+            },
+            text = {
+                Column {
+                    Text(
+                        "Before you mark \"${taskToComplete?.title}\" as achieved, take a moment to reflect:",
+                        color = if (isDarkTheme) Color.White else Color.Black,
+                        fontSize = 14.sp
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        "✅  Have you completed this with full effort and attention to detail?",
+                        color = if (isDarkTheme) Color.White else Color.Black,
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "💡  Did you understand the concept deeply, not just finish the steps?",
+                        color = if (isDarkTheme) Color.White else Color.Black,
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        "If yes, go ahead and mark it done — then start the next task right away and keep your momentum going! 🚀",
+                        color = Color.Gray,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        lineHeight = 18.sp
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.setTaskCompletion(taskToComplete!!, true)
+                        taskToComplete = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = ActiveGreen)
+                ) { Text("YES, ACHIEVED WITH PERFECTION!", color = Color.White, fontSize = 11.sp) }
+            },
+            dismissButton = {
+                TextButton(onClick = { taskToComplete = null }) {
+                    Text("Not yet, keep working", color = Color.Gray)
+                }
+            }
+        )
+    }
+
+    // Checklist topic completion confirmation
+    if (checklistTopicToComplete != null) {
+        val rawId = checklistTopicToComplete!!
+        val isSd = rawId.startsWith("sd:")
+        val topicId = if (isSd) rawId.removePrefix("sd:") else rawId
+        val topicHeading = if (isSd) {
+            SYSTEM_DESIGN_CHECKLIST.find { it.id == topicId }?.heading ?: topicId
+        } else {
+            DSA_CHECKLIST.find { it.id == topicId }?.heading ?: topicId
+        }
+        AlertDialog(
+            onDismissRequest = { checklistTopicToComplete = null },
+            containerColor = if (isDarkTheme) DarkGrey else Color.White,
+            title = {
+                Text("Nicely done! 🎯", color = PostmanOrange, fontWeight = FontWeight.Bold)
+            },
+            text = {
+                Column {
+                    Text(
+                        "You are about to mark \"$topicHeading\" as completed.",
+                        color = if (isDarkTheme) Color.White else Color.Black,
+                        fontSize = 14.sp
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        "✅  Can you confidently solve problems in this area in an interview setting?",
+                        color = if (isDarkTheme) Color.White else Color.Black,
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "🧠  Have you practised enough problems that the patterns feel natural?",
+                        color = if (isDarkTheme) Color.White else Color.Black,
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        "If you're confident, mark it complete and immediately move on to the next section. Momentum is everything! 🚀",
+                        color = Color.Gray,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        lineHeight = 18.sp
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (isSd) sdCompletedTopics[topicId] = true
+                        else dsaCompletedTopics[topicId] = true
+                        checklistTopicToComplete = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = PostmanOrange)
+                ) { Text("YES, MASTERED IT! MOVING ON 🚀", color = Color.White, fontSize = 11.sp) }
+            },
+            dismissButton = {
+                TextButton(onClick = { checklistTopicToComplete = null }) {
+                    Text("Need more practice", color = Color.Gray)
+                }
             }
         )
     }
@@ -437,6 +696,145 @@ fun TaskScreen(
             onMode = { dailyHubMode = it },
             onDismiss = { dailyHubMode = null }
         )
+    }
+}
+
+// ── DSA / System Design Checklist View ────────────────────────────────────────
+
+@Composable
+private fun ChecklistView(
+    title: String,
+    topics: List<ChecklistTopic>,
+    completedMap: MutableMap<String, Boolean>,
+    isDarkTheme: Boolean,
+    onHeadingCheck: (topicId: String, checked: Boolean) -> Unit
+) {
+    val expandedMap = remember { mutableStateMapOf<String, Boolean>() }
+    val ink = if (isDarkTheme) Color.White else Color.Black
+
+    LazyColumn(
+        Modifier.fillMaxSize().padding(horizontal = 16.dp),
+        contentPadding = PaddingValues(bottom = 96.dp)
+    ) {
+        item {
+            Text(
+                title,
+                color = PostmanOrange,
+                fontWeight = FontWeight.Black,
+                fontSize = 18.sp,
+                modifier = Modifier.padding(bottom = 12.dp, top = 8.dp)
+            )
+            Text(
+                "Tap the ▶ arrow to see the patterns/topics inside each section. " +
+                "Check a heading once you've fully mastered it.",
+                color = Color.Gray,
+                fontSize = 12.sp,
+                lineHeight = 17.sp,
+                modifier = Modifier.padding(bottom = 16.dp)
+            )
+        }
+
+        items(topics, key = { it.id }) { topic ->
+            val isCompleted = completedMap[topic.id] == true
+            val isExpanded = expandedMap[topic.id] == true
+
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 4.dp),
+                shape = RoundedCornerShape(12.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = when {
+                        isCompleted -> ActiveGreen.copy(alpha = 0.12f)
+                        isDarkTheme -> DarkGrey
+                        else -> Color.White
+                    }
+                ),
+                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                border = BorderStroke(
+                    1.dp,
+                    if (isCompleted) ActiveGreen.copy(alpha = 0.4f)
+                    else PostmanOrange.copy(alpha = 0.25f)
+                )
+            ) {
+                Column(Modifier.fillMaxWidth()) {
+                    // ── Heading row ──────────────────────────────────────────
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 4.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(
+                            checked = isCompleted,
+                            onCheckedChange = { checked -> onHeadingCheck(topic.id, checked) },
+                            colors = CheckboxDefaults.colors(
+                                checkedColor = ActiveGreen,
+                                uncheckedColor = PostmanOrange
+                            )
+                        )
+                        Text(
+                            topic.heading,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isCompleted) ActiveGreen else ink,
+                            fontSize = 14.sp,
+                            textDecoration = if (isCompleted) TextDecoration.LineThrough else null,
+                            modifier = Modifier.weight(1f)
+                        )
+                        // Expand / collapse toggle
+                        IconButton(
+                            onClick = { expandedMap[topic.id] = !isExpanded },
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(
+                                if (isExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                contentDescription = if (isExpanded) "Collapse" else "Expand",
+                                tint = PostmanOrange,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+
+                    // ── Expandable sub-topics ────────────────────────────────
+                    AnimatedVisibility(
+                        visible = isExpanded,
+                        enter = expandVertically(),
+                        exit = shrinkVertically()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 16.dp, end = 16.dp, bottom = 10.dp)
+                        ) {
+                            HorizontalDivider(
+                                color = PostmanOrange.copy(alpha = 0.2f),
+                                modifier = Modifier.padding(bottom = 8.dp)
+                            )
+                            topic.subTopics.forEach { sub ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 3.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(6.dp)
+                                            .background(PostmanOrange, CircleShape)
+                                    )
+                                    Spacer(Modifier.width(10.dp))
+                                    Text(
+                                        sub,
+                                        color = if (isDarkTheme) Color.LightGray else Color(0xFF3A3A3A),
+                                        fontSize = 13.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -991,10 +1389,10 @@ fun ChatView(
         AlertDialog(
             onDismissRequest = { showKeyDialog = false },
             containerColor = if (isDarkTheme) DarkGrey else Color.White,
-            title = { Text("Connect Gemini", color = PostmanOrange, fontWeight = FontWeight.Bold) },
+            title = { Text("Connect BeakAI", color = PostmanOrange, fontWeight = FontWeight.Bold) },
             text = {
                 Column {
-                    Text("Your saved Gemini key is used as-is. Model is set to the free-tier ${GeminiService.CURRENT_FREE_MODEL}.", fontSize = 13.sp)
+                    Text("Your saved API key is used as-is. Model is set to the free-tier ${GeminiService.CURRENT_FREE_MODEL}.", fontSize = 13.sp)
                     Spacer(Modifier.height(12.dp))
                     OutlinedTextField(
                         value = tempKey,
@@ -1115,7 +1513,7 @@ fun ChatView(
         }
         if (apiKey.isBlank()) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Text("Save your Gemini API key to activate the chatbot. Free model: ${GeminiService.CURRENT_FREE_MODEL}.", color = Color.Gray, textAlign = TextAlign.Center)
+                Text("Save your API key to activate the chatbot. Free model: ${GeminiService.CURRENT_FREE_MODEL}.", color = Color.Gray, textAlign = TextAlign.Center)
             }
         } else {
             LazyColumn(Modifier.weight(1f), state = listState, verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(vertical = 10.dp)) {
@@ -1147,7 +1545,6 @@ fun ChatView(
             )
             Spacer(Modifier.width(4.dp))
             if (isLoading) {
-                // Animated loading dots replacing the send button
                 Box(
                     modifier = Modifier
                         .size(48.dp)
@@ -1224,6 +1621,7 @@ private fun LoadingDotsIndicator() {
     }
 }
 
+// Keep LearningListView for backward-compat (used by dsaPatterns from DB, still referenced)
 @Composable
 fun LearningListView(
     title: String,
