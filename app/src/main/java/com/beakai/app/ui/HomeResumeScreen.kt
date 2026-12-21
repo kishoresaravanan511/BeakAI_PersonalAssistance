@@ -21,6 +21,45 @@ import androidx.compose.ui.unit.sp
 import com.beakai.app.ui.theme.PostmanOrange
 import java.util.Calendar
 
+// ── Daily rotating quick-topic suggestions (4 topics per day) ─────────────────
+private val ALL_QUICK_TOPICS = listOf(
+    // Set 0
+    listOf("Explain Spring Boot DI", "DSA: Binary Search", "React hooks explained", "System Design: URL shortener"),
+    // Set 1
+    listOf("Java OOP concepts", "DSA: Two Pointers", "React useState vs useRef", "System Design: Chat app"),
+    // Set 2
+    listOf("Spring Boot REST APIs", "DSA: Sliding Window", "React useEffect explained", "System Design: Twitter feed"),
+    // Set 3
+    listOf("Java threads & concurrency", "DSA: Merge Intervals", "Redux vs Context API", "System Design: Rate limiter"),
+    // Set 4
+    listOf("Spring Security basics", "DSA: Binary Trees", "React memo & useMemo", "System Design: CDN design"),
+    // Set 5
+    listOf("Microservices vs Monolith", "DSA: Dynamic Programming", "React Router explained", "System Design: Payment system"),
+    // Set 6
+    listOf("MySQL indexing & tuning", "DSA: Graph BFS/DFS", "React custom hooks", "System Design: Notification service"),
+    // Set 7
+    listOf("Java Stream API", "DSA: Linked List reversal", "TypeScript with React", "System Design: E-commerce platform"),
+    // Set 8
+    listOf("Spring Boot JPA/Hibernate", "DSA: Heaps & Priority Queue", "React lazy loading", "System Design: Distributed cache"),
+    // Set 9
+    listOf("Java Generics", "DSA: Trie data structure", "React testing library", "System Design: File storage service"),
+    // Set 10
+    listOf("Kafka & event streaming", "DSA: Backtracking", "Next.js SSR vs SSG", "System Design: Search autocomplete"),
+    // Set 11
+    listOf("Docker & containerization", "DSA: LRU Cache", "React portals & refs", "System Design: Video streaming"),
+    // Set 12
+    listOf("SOLID design principles", "DSA: Union-Find (DSU)", "GraphQL vs REST", "System Design: Ride-sharing app"),
+    // Set 13
+    listOf("Spring Boot transactions", "DSA: Topological Sort", "React error boundaries", "System Design: Hotel booking"),
+    // Set 14
+    listOf("Java memory management", "DSA: Segment Tree", "WebSockets in React", "System Design: Real-time leaderboard")
+)
+
+private fun todayQuickTopics(): List<String> {
+    val dayOfYear = Calendar.getInstance().get(Calendar.DAY_OF_YEAR)
+    return ALL_QUICK_TOPICS[dayOfYear % ALL_QUICK_TOPICS.size]
+}
+
 // Daily rotating welcome messages – one per index mod size
 private val DAILY_MESSAGES = listOf(
     "Every expert was once a beginner who refused to quit.\n" +
@@ -115,10 +154,14 @@ fun HomeResumeScreen(
     // Recalculate message once per composition (changes when date changes on a live device)
     val motivationalMessage = remember { todayMessage() }
 
+    // Dynamic daily quick topics
+    val suggestions = remember { todayQuickTopics() }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(bg)
+            .imePadding()
             .padding(horizontal = 20.dp, vertical = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
@@ -229,12 +272,6 @@ fun HomeResumeScreen(
         }
 
         // ── Quick-start suggestion chips ──────────────────────────────────────
-        val suggestions = listOf(
-            "Explain Spring Boot DI",
-            "DSA: Binary Search",
-            "React hooks explained",
-            "System Design: URL shortener"
-        )
         Text(
             "Quick topics",
             color = ink,

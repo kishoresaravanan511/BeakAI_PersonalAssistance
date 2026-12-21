@@ -33,6 +33,10 @@ import java.util.concurrent.Executor
 
 class MainActivity : AppCompatActivity() {
 
+    companion object {
+        const val EXTRA_OPEN_NOTIFICATIONS = "open_notifications"
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         try {
@@ -49,6 +53,12 @@ class MainActivity : AppCompatActivity() {
             val factory = remember { TaskViewModelFactory(repository, sessionManager) }
             var isDarkTheme by remember { mutableStateOf(sessionManager.isDarkTheme()) }
             var currentUserEmail by remember { mutableStateOf(sessionManager.restoreSession()) }
+            // Track whether to route to notifications pane on launch
+            var initialPane by remember {
+                mutableStateOf(
+                    if (intent?.getBooleanExtra(EXTRA_OPEN_NOTIFICATIONS, false) == true) "notifications" else null
+                )
+            }
             val scope = rememberCoroutineScope()
 
             LaunchedEffect(Unit) {
@@ -125,7 +135,8 @@ class MainActivity : AppCompatActivity() {
                                 sessionManager.logout()
                                 currentUserEmail = null
                             }
-                        }
+                        },
+                        initialPane = initialPane
                     )
                 }
             }

@@ -9,6 +9,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -30,10 +31,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
@@ -45,8 +50,9 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 
-private enum class HomePane { HOME, PLANNER, DSA, SYSTEM_DESIGN, CHAT }
+private enum class HomePane { HOME, PLANNER, DSA, SYSTEM_DESIGN, CHAT, NOTIFICATIONS }
 private enum class DailyHubMode { MENU, SET, VIEW }
 
 // ── DSA Checklist Data ────────────────────────────────────────────────────────
@@ -168,7 +174,8 @@ fun TaskScreen(
     userEmail: String?,
     isDarkTheme: Boolean,
     onThemeToggle: () -> Unit,
-    onLogout: () -> Unit
+    onLogout: () -> Unit,
+    initialPane: String? = null
 ) {
     val tasks by viewModel.tasks.collectAsState()
     val chatMessages by viewModel.chatMessages.collectAsState()
@@ -182,7 +189,11 @@ fun TaskScreen(
     val scope = rememberCoroutineScope()
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
 
-    var pane by remember { mutableStateOf(HomePane.HOME) }
+    var pane by remember {
+        mutableStateOf(
+            if (initialPane == "notifications") HomePane.NOTIFICATIONS else HomePane.HOME
+        )
+    }
     var selectedCategory by remember { mutableStateOf(TaskCategory.TASK) }
     var selectedFrequency by remember { mutableStateOf(TaskFrequency.ONCE) }
     var showDialog by remember { mutableStateOf(false) }
@@ -276,6 +287,10 @@ fun TaskScreen(
                         dailyHubMode = DailyHubMode.MENU
                         scope.launch { drawerState.close() }
                     }
+                    DrawerItem("Notifications", Icons.Default.Notifications, pane == HomePane.NOTIFICATIONS) {
+                        pane = HomePane.NOTIFICATIONS
+                        scope.launch { drawerState.close() }
+                    }
                     Spacer(Modifier.height(20.dp))
                     Text("Current mail ID", color = Color.Gray, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     Text(userEmail ?: "Not signed in", color = PostmanOrange, fontSize = 14.sp, fontWeight = FontWeight.Bold)
@@ -322,6 +337,7 @@ fun TaskScreen(
                                 HomePane.DSA -> "DSA Checklist"
                                 HomePane.SYSTEM_DESIGN -> "System Design Checklist"
                                 HomePane.PLANNER -> selectedCategory.name
+                                HomePane.NOTIFICATIONS -> "Notifications"
                             },
                             fontWeight = FontWeight.Black,
                             color = PostmanOrange
@@ -333,6 +349,13 @@ fun TaskScreen(
                         }
                     },
                     actions = {
+                        IconButton(onClick = { pane = HomePane.NOTIFICATIONS }) {
+                            Icon(
+                                Icons.Default.Notifications,
+                                contentDescription = "Notifications",
+                                tint = PostmanOrange
+                            )
+                        }
                         IconButton(onClick = onThemeToggle) {
                             Icon(
                                 if (isDarkTheme) Icons.Default.LightMode else Icons.Default.DarkMode,
@@ -345,7 +368,7 @@ fun TaskScreen(
                 )
             },
             bottomBar = {
-                if (pane != HomePane.CHAT) {
+                if (pane != HomePane.CHAT && pane != HomePane.NOTIFICATIONS) {
                     NavigationBar(containerColor = bg, contentColor = PostmanOrange) {
                         NavigationBarItem(
                             selected = pane == HomePane.HOME,
@@ -402,6 +425,10 @@ fun TaskScreen(
                     HomePane.CHAT -> ChatView(viewModel, chatMessages, isAILoading, isDarkTheme, questions) {
                         dailyHubMode = DailyHubMode.MENU
                     }
+                    HomePane.NOTIFICATIONS -> NotificationsView(
+                        questions = questions,
+                        isDarkTheme = isDarkTheme
+                    )
                     HomePane.DSA -> ChecklistView(
                         title = "DSA (Data Structures & Algorithms)",
                         topics = DSA_CHECKLIST,
@@ -475,36 +502,74 @@ fun TaskScreen(
                 }
 
                 // ── Floating buttons row (Add Task + ChatBot) ────────────────
-                // Shown on all panes except HOME and CHAT
-                if (pane != HomePane.HOME && pane != HomePane.CHAT) {
-                    Row(
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(end = 16.dp, bottom = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        // BeakAI chatbot FAB (always shown here)
-                        FloatingActionButton(
-                            onClick = { pane = HomePane.CHAT },
-                            containerColor = if (isDarkTheme) DarkGrey else Color(0xFFFFF3EE),
-                            contentColor = PostmanOrange,
-                            shape = CircleShape,
-                            modifier = Modifier.size(48.dp)
-                        ) {
-                            Icon(Icons.Default.SmartToy, "Open BeakAI Chat", modifier = Modifier.size(22.dp))
-                        }
+                // Shown on all panes except HOME, CHAT and NOTIFICATIONS
+                if (pane != HomePane.HOME && pane != HomePane.CHAT && pane != HomePane.NOTIFICATIONS) {
+                    // Draggable BeakAI FAB
+                    var fabOffsetX by remember { mutableFloatStateOf(0f) }
+                    var fabOffsetY by remember { mutableFloatStateOf(0f) }
+                    var containerWidthPx by remember { mutableFloatStateOf(0f) }
+                    var containerHeightPx by remember { mutableFloatStateOf(0f) }
+                    val density = LocalDensity.current
+                    val fabSizePx = with(density) { 48.dp.toPx() }
+                    val paddingPx = with(density) { 16.dp.toPx() }
 
-                        // Add Task FAB — only on the Planner pane
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .onGloballyPositioned { coords ->
+                                containerWidthPx = coords.size.width.toFloat()
+                                containerHeightPx = coords.size.height.toFloat()
+                            }
+                    ) {
+                        // For the add task FAB, keep it at bottom-end (non-draggable)
                         if (pane == HomePane.PLANNER) {
                             FloatingActionButton(
                                 onClick = { showDialog = true },
                                 containerColor = PostmanOrange,
                                 contentColor = Color.White,
-                                shape = CircleShape
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(end = 76.dp, bottom = 16.dp)
                             ) {
                                 Icon(Icons.Default.Add, "Add")
                             }
+                        }
+
+                        // Draggable BeakAI chatbot FAB
+                        FloatingActionButton(
+                            onClick = { pane = HomePane.CHAT },
+                            containerColor = if (isDarkTheme) DarkGrey else Color(0xFFFFF3EE),
+                            contentColor = PostmanOrange,
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .offset {
+                                    val defaultX = containerWidthPx - fabSizePx - paddingPx
+                                    val defaultY = containerHeightPx - fabSizePx - paddingPx
+                                    val clampedX = (defaultX + fabOffsetX).coerceIn(
+                                        0f,
+                                        (containerWidthPx - fabSizePx).coerceAtLeast(0f)
+                                    )
+                                    val clampedY = (defaultY + fabOffsetY).coerceIn(
+                                        0f,
+                                        (containerHeightPx - fabSizePx).coerceAtLeast(0f)
+                                    )
+                                    IntOffset(clampedX.roundToInt(), clampedY.roundToInt())
+                                }
+                                .pointerInput(Unit) {
+                                    detectDragGestures { _, dragAmount ->
+                                        fabOffsetX += dragAmount.x
+                                        fabOffsetY += dragAmount.y
+                                        // Clamp absolute position within container
+                                        val defaultX = containerWidthPx - fabSizePx - paddingPx
+                                        val defaultY = containerHeightPx - fabSizePx - paddingPx
+                                        fabOffsetX = fabOffsetX.coerceIn(-defaultX, containerWidthPx - fabSizePx - defaultX)
+                                        fabOffsetY = fabOffsetY.coerceIn(-defaultY, containerHeightPx - fabSizePx - defaultY)
+                                    }
+                                }
+                        ) {
+                            Icon(Icons.Default.SmartToy, "Open BeakAI Chat", modifier = Modifier.size(22.dp))
                         }
                     }
                 }
@@ -1617,6 +1682,156 @@ private fun LoadingDotsIndicator() {
                     .size((6 * scale).dp)
                     .background(Color.White, CircleShape)
             )
+        }
+    }
+}
+
+// ── Notifications View ─────────────────────────────────────────────────────────
+
+@Composable
+private fun NotificationsView(
+    questions: List<Question>,
+    isDarkTheme: Boolean
+) {
+    val bg = if (isDarkTheme) PureBlack else Color.White
+    val ink = if (isDarkTheme) Color.White else Color(0xFF1A1A1A)
+    val dateFormatter = remember { SimpleDateFormat("EEE, dd MMM yyyy", Locale.getDefault()) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(bg)
+    ) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            item {
+                Text(
+                    "Daily Interview Questions",
+                    color = PostmanOrange,
+                    fontWeight = FontWeight.Black,
+                    fontSize = 18.sp,
+                    modifier = Modifier.padding(bottom = 4.dp, top = 4.dp)
+                )
+                Text(
+                    "All 6:00 AM daily interview questions sent to you, with dates.",
+                    color = Color.Gray,
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                    modifier = Modifier.padding(bottom = 12.dp)
+                )
+            }
+
+            if (questions.isEmpty()) {
+                item {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 48.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(
+                                Icons.Default.Notifications,
+                                contentDescription = null,
+                                tint = PostmanOrange.copy(alpha = 0.4f),
+                                modifier = Modifier.size(56.dp)
+                            )
+                            Spacer(Modifier.height(12.dp))
+                            Text(
+                                "No notifications yet",
+                                color = Color.Gray,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 15.sp
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                "Your daily 6:00 AM interview questions will appear here.",
+                                color = Color.Gray,
+                                fontSize = 12.sp,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+                }
+            } else {
+                items(questions, key = { it.id }) { q ->
+                    var expanded by remember { mutableStateOf(false) }
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { expanded = !expanded },
+                        shape = RoundedCornerShape(12.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = if (isDarkTheme) DarkGrey else Color.White
+                        ),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                        border = BorderStroke(1.dp, PostmanOrange.copy(alpha = 0.25f))
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    Icons.Default.Notifications,
+                                    contentDescription = null,
+                                    tint = PostmanOrange,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    "6:00 AM · ${dateFormatter.format(Date(q.timestamp))}",
+                                    color = PostmanOrange,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Spacer(Modifier.weight(1f))
+                                Icon(
+                                    if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                    contentDescription = if (expanded) "Collapse" else "Expand",
+                                    tint = Color.Gray,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                q.question.ifBlank { "Interview question" },
+                                color = ink,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 14.sp,
+                                lineHeight = 20.sp
+                            )
+                            AnimatedVisibility(
+                                visible = expanded,
+                                enter = expandVertically(),
+                                exit = shrinkVertically()
+                            ) {
+                                Column {
+                                    Spacer(Modifier.height(10.dp))
+                                    HorizontalDivider(color = PostmanOrange.copy(alpha = 0.2f))
+                                    Spacer(Modifier.height(8.dp))
+                                    Text(
+                                        "Answer · BeakAI",
+                                        color = PostmanOrange,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        q.answer.ifBlank { "No answer recorded." },
+                                        color = if (isDarkTheme) Color.LightGray else Color(0xFF3A3A3A),
+                                        fontSize = 13.sp,
+                                        lineHeight = 19.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
