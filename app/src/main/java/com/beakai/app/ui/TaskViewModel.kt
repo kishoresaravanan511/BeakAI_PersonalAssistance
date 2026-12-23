@@ -30,6 +30,10 @@ class TaskViewModel(private val repository: TaskRepository, private val sessionM
     private val _chatMessages = MutableStateFlow<List<Pair<String, Boolean>>>(emptyList())
     val chatMessages: StateFlow<List<Pair<String, Boolean>>> = _chatMessages.asStateFlow()
 
+    // Stores only the user prompt titles from past chat sessions (shown in "Show Chats")
+    private val _chatHistory = MutableStateFlow<List<String>>(emptyList())
+    val chatHistory: StateFlow<List<String>> = _chatHistory.asStateFlow()
+
     private val _isAILoading = MutableStateFlow(false)
     val isAILoading: StateFlow<Boolean> = _isAILoading.asStateFlow()
 
@@ -70,6 +74,7 @@ class TaskViewModel(private val repository: TaskRepository, private val sessionM
         if (boundUserEmail != normalized) {
             boundUserEmail = normalized
             _chatMessages.value = emptyList()
+            _chatHistory.value = emptyList()
         }
         _geminiApiKey.value = sessionManager.getGeminiApiKey().orEmpty()
         val resolved = GeminiService.resolveModel(sessionManager.getGeminiModelName().orEmpty())
@@ -80,6 +85,16 @@ class TaskViewModel(private val repository: TaskRepository, private val sessionM
         _dailyQuestion.value = sessionManager.getDailyInterviewQuestion()
         _dailyAnswer.value = sessionManager.getDailyInterviewAnswer()
         _useCustomDaily.value = sessionManager.useCustomDailyInterview()
+    }
+
+    /** Called each time the user opens the Chat screen — starts a fresh session. */
+    fun startFreshChat() {
+        // Save the prompts from the current session into history before clearing
+        val currentPrompts = _chatMessages.value.filter { it.second }.map { it.first }
+        if (currentPrompts.isNotEmpty()) {
+            _chatHistory.value = (currentPrompts + _chatHistory.value).distinct()
+        }
+        _chatMessages.value = emptyList()
     }
 
     fun saveDailyInterview(question: String, useCustom: Boolean) {

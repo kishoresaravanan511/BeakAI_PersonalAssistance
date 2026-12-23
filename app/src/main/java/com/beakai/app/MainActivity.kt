@@ -37,6 +37,9 @@ class MainActivity : AppCompatActivity() {
         const val EXTRA_OPEN_NOTIFICATIONS = "open_notifications"
     }
 
+    // Signals the Compose tree that a new intent arrived (e.g. notification tap)
+    private val _pendingNavigate = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         try {
@@ -53,11 +56,21 @@ class MainActivity : AppCompatActivity() {
             val factory = remember { TaskViewModelFactory(repository, sessionManager) }
             var isDarkTheme by remember { mutableStateOf(sessionManager.isDarkTheme()) }
             var currentUserEmail by remember { mutableStateOf(sessionManager.restoreSession()) }
-            // Track whether to route to notifications pane on launch
+            // Initial pane: set from launch intent; also updated when a notification is tapped
+            // while the app is already running (onNewIntent → _pendingNavigate flow).
             var initialPane by remember {
                 mutableStateOf(
                     if (intent?.getBooleanExtra(EXTRA_OPEN_NOTIFICATIONS, false) == true) "notifications" else null
                 )
+            }
+            // Collect deep-link navigation signals emitted by onNewIntent
+            LaunchedEffect(Unit) {
+                _pendingNavigate.collect { target ->
+                    if (target != null) {
+                        initialPane = target
+                        _pendingNavigate.value = null
+                    }
+                }
             }
             val scope = rememberCoroutineScope()
 
@@ -147,6 +160,10 @@ class MainActivity : AppCompatActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleAlarmIntent(intent)
+        // If the notification deep-link is tapped while the app is running, signal Compose
+        if (intent.getBooleanExtra(EXTRA_OPEN_NOTIFICATIONS, false)) {
+            _pendingNavigate.value = "notifications"
+        }
     }
 
     private fun handleAlarmIntent(intent: Intent?) {

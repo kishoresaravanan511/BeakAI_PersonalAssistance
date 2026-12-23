@@ -194,6 +194,20 @@ fun TaskScreen(
             if (initialPane == "notifications") HomePane.NOTIFICATIONS else HomePane.HOME
         )
     }
+
+    // React to deep-link navigation changes (e.g. notification tap while app is running)
+    LaunchedEffect(initialPane) {
+        if (initialPane == "notifications") {
+            pane = HomePane.NOTIFICATIONS
+        }
+    }
+
+    // Start a fresh chat session each time the user enters the CHAT pane
+    LaunchedEffect(pane) {
+        if (pane == HomePane.CHAT) {
+            viewModel.startFreshChat()
+        }
+    }
     var selectedCategory by remember { mutableStateOf(TaskCategory.TASK) }
     var selectedFrequency by remember { mutableStateOf(TaskFrequency.ONCE) }
     var showDialog by remember { mutableStateOf(false) }
@@ -1439,7 +1453,6 @@ fun ChatView(
     var tempKey by remember { mutableStateOf(apiKey) }
     var tempModel by remember { mutableStateOf(modelName.ifBlank { GeminiService.CURRENT_FREE_MODEL }) }
     val listState = rememberLazyListState()
-    val todayQuestion = questions.firstOrNull()
 
     LaunchedEffect(Unit) {
         if (apiKey.isBlank()) {
@@ -1492,74 +1505,59 @@ fun ChatView(
     }
 
     Column(Modifier.fillMaxSize().padding(16.dp).imePadding()) {
-        // ── Header row: topic hint + model + Show Chats + Key & model ──────
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("Placement prep · Java, Spring Boot, React, MySQL, DSA, System Design, Microservices", color = Color.Gray, fontSize = 12.sp)
-                Text(modelName.ifBlank { GeminiService.CURRENT_FREE_MODEL }, color = PostmanOrange, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-            }
-            // Show Chats dropdown
-            if (msgs.isNotEmpty()) {
-                var showChatsMenu by remember { mutableStateOf(false) }
-                Box {
-                    TextButton(onClick = { showChatsMenu = true }) {
-                        Text("Show Chats", color = PostmanOrange)
-                    }
-                    DropdownMenu(
-                        expanded = showChatsMenu,
-                        onDismissRequest = { showChatsMenu = false },
-                        modifier = Modifier
-                            .widthIn(max = 320.dp)
-                            .heightIn(max = 400.dp)
-                            .background(if (isDarkTheme) DarkGrey else Color.White)
-                    ) {
+        // ── Header row: Show Chats + Key & Model only ──────────────────────
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.End
+        ) {
+            // Show Chats — always visible
+            var showChatsMenu by remember { mutableStateOf(false) }
+            Box {
+                TextButton(onClick = { showChatsMenu = true }) {
+                    Text("Show Chats", color = PostmanOrange)
+                }
+                DropdownMenu(
+                    expanded = showChatsMenu,
+                    onDismissRequest = { showChatsMenu = false },
+                    modifier = Modifier
+                        .widthIn(max = 320.dp)
+                        .heightIn(max = 400.dp)
+                        .background(if (isDarkTheme) DarkGrey else Color.White)
+                ) {
+                    val chatHistory by vm.chatHistory.collectAsState()
+                    if (chatHistory.isEmpty()) {
                         Text(
-                            "Chat history (${msgs.count { it.second }} messages)",
+                            "No past chats yet.",
+                            color = Color.Gray,
+                            fontSize = 13.sp,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                        )
+                    } else {
+                        Text(
+                            "Past chats",
                             color = PostmanOrange,
                             fontWeight = FontWeight.Bold,
                             fontSize = 12.sp,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
                         )
                         HorizontalDivider(color = PostmanOrange.copy(alpha = 0.2f))
-                        // Group into Q&A pairs: user msg followed by AI msg
-                        val pairs = mutableListOf<Pair<String, String>>()
-                        var i = 0
-                        while (i < msgs.size) {
-                            val (mText, isUser) = msgs[i]
-                            if (isUser) {
-                                val aiReply = msgs.getOrNull(i + 1)?.takeIf { !it.second }?.first ?: ""
-                                pairs.add(mText to aiReply)
-                                i += if (aiReply.isNotEmpty()) 2 else 1
-                            } else {
-                                i++
-                            }
-                        }
-                        pairs.forEachIndexed { idx, (q, a) ->
+                        chatHistory.forEachIndexed { idx, prompt ->
                             DropdownMenuItem(
                                 text = {
-                                    Column(Modifier.padding(vertical = 4.dp)) {
-                                        Text(
-                                            "Q: ${q.take(80)}${if (q.length > 80) "…" else ""}",
-                                            color = PostmanOrange,
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                        if (a.isNotBlank()) {
-                                            Spacer(Modifier.height(2.dp))
-                                            Text(
-                                                "A: ${a.take(100)}${if (a.length > 100) "…" else ""}",
-                                                color = if (isDarkTheme) Color.LightGray else Color.DarkGray,
-                                                fontSize = 11.sp
-                                            )
-                                        }
-                                    }
+                                    Text(
+                                        prompt.take(90) + if (prompt.length > 90) "…" else "",
+                                        color = if (isDarkTheme) Color.White else Color(0xFF1A1A1A),
+                                        fontSize = 13.sp,
+                                        modifier = Modifier.padding(vertical = 4.dp)
+                                    )
                                 },
                                 onClick = {
-                                    text = q
+                                    text = prompt
                                     showChatsMenu = false
                                 }
                             )
-                            if (idx < pairs.size - 1) {
+                            if (idx < chatHistory.size - 1) {
                                 HorizontalDivider(color = Color.Gray.copy(alpha = 0.15f))
                             }
                         }
@@ -1570,11 +1568,7 @@ fun ChatView(
                 tempKey = apiKey
                 tempModel = modelName.ifBlank { GeminiService.CURRENT_FREE_MODEL }
                 showKeyDialog = true
-            }) { Text("Key & model", color = PostmanOrange) }
-        }
-        TextButton(onClick = onEditDaily) { Text("Edit 6:00 AM question", color = PostmanOrange) }
-        todayQuestion?.let { q ->
-            Text("6:00 AM drill: ${q.question}", color = Color.Gray, fontSize = 11.sp, modifier = Modifier.padding(vertical = 6.dp), maxLines = 2)
+            }) { Text("Key & Model", color = PostmanOrange) }
         }
         if (apiKey.isBlank()) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {

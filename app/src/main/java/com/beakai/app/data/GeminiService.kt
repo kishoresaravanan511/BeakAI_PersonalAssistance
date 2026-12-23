@@ -194,36 +194,51 @@ class GeminiService(
      * renders as clean, readable plain text in the chat bubble.
      *
      * Rules applied (in order):
-     *  1. Convert bold markers (**text** or __text__) → keep the inner text, strip the markers.
-     *  2. Convert inline code (`text`) → keep inner text.
-     *  3. Strip heading markers (# / ## / ### at line start) but keep the heading text.
-     *  4. Convert bullet lines starting with * or - to a clean "• " prefix.
-     *  5. Strip leftover isolated asterisks / underscores used as emphasis.
-     *  6. Collapse 3+ consecutive blank lines into a single blank line.
-     *  7. Trim leading/trailing whitespace.
+     *  1. Strip raw HTML tags (e.g. <br>, <b>, <p>, etc.).
+     *  2. Convert bold markers (**text** or __text__) → keep the inner text, strip the markers.
+     *  3. Convert inline code (`text`) → keep inner text.
+     *  4. Strip fenced code block delimiters (``` lines) but keep the code content.
+     *  5. Remove markdown heading markers (# at line start) but keep the heading text.
+     *  6. Convert bullet lines starting with * or - to a clean "• " prefix.
+     *  7. Strip leftover isolated asterisks / underscores used as emphasis.
+     *  8. Remove horizontal rules (---, ***, ___) on their own line.
+     *  9. Remove lines that are only dashes or underscores (e.g. "--", "---", "──").
+     * 10. Collapse 3+ consecutive blank lines into a single blank line.
+     * 11. Trim leading/trailing whitespace from the whole response.
      */
     private fun formatResponse(text: String): String {
         if (text.isBlank()) return text
 
-        // 1. Remove bold/strong markers — **text** or __text__
-        var result = text
+        // 1. Strip all HTML tags
+        var result = text.replace(Regex("""<[^>]+>"""), "")
+
+        // 2. Remove bold/strong markers — **text** or __text__
+        result = result
             .replace(Regex("""\*\*(.+?)\*\*"""), "$1")
             .replace(Regex("""__(.+?)__"""), "$1")
 
-        // 2. Remove inline code backtick markers — `text`
+        // 3. Remove inline code backtick markers — `text`
         result = result.replace(Regex("""`([^`]+)`"""), "$1")
 
-        // 3. Remove markdown heading markers (# at start of line) but keep heading text
+        // 4. Strip fenced code block delimiters (``` or ~~~ lines)
+        result = result.replace(Regex("""(?m)^[ \t]*(`{3,}|~{3,}).*$"""), "")
+
+        // 5. Remove markdown heading markers (# at start of line) but keep heading text
         result = result.replace(Regex("""(?m)^#{1,6}\s+"""), "")
 
-        // 4. Normalise bullet lines (* item or - item → • item)
+        // 6. Normalise bullet lines (* item or - item → • item)
         result = result.replace(Regex("""(?m)^[ \t]*[*\-]\s+"""), "• ")
 
-        // 5. Strip any remaining isolated * or _ (emphasis markers not caught above)
-        result = result.replace(Regex("""\*"""), "")
-        result = result.replace(Regex("""(?<!\w)_(?!\w)"""), "")
+        // 7. Strip any remaining isolated * (not already converted)
+        result = result.replace(Regex("""\*+"""), "")
 
-        // 6. Collapse 3+ blank lines → 1 blank line
+        // 8. Remove horizontal rules on their own line (---, ***, ___, ===)
+        result = result.replace(Regex("""(?m)^[ \t]*[-*_=]{3,}[ \t]*$"""), "")
+
+        // 9. Remove lines that are only dashes, em-dashes, or box-drawing chars
+        result = result.replace(Regex("""(?m)^[ \t]*[-–—─═]{2,}[ \t]*$"""), "")
+
+        // 10. Collapse 3+ blank lines → 1 blank line
         result = result.replace(Regex("""\n{3,}"""), "\n\n")
 
         return result.trim()
